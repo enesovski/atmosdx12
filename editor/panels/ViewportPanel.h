@@ -21,7 +21,8 @@ namespace atmos::editor
 
     // The scene view: the renderer draws into an offscreen texture at this panel's size, shown as an
     // image with editor overlays on top (toolbar, stats, light icons, gizmo). Clicking selects,
-    // models dropped from the content browser are placed where they land.
+    // models dropped from the content browser are placed where they land. A captured frame can be
+    // compared against the live image with a split slider (A/B).
     class ViewportPanel final : public Panel
     {
     public:
@@ -46,7 +47,7 @@ namespace atmos::editor
             DirectX::XMFLOAT2 screen;
         };
 
-        void UpdateTarget(EditorContext& context, ImVec2 size);
+        void UpdateTarget(ImVec2 size);
         void DrawToolbar(EditorContext& context);
         void DrawViewModeMenu(EditorContext& context);
         void DrawShowMenu(EditorContext& context);
@@ -56,6 +57,8 @@ namespace atmos::editor
         void HandleClick(EditorContext& context, const ViewportProjection& projection, bool gizmoActive);
         void HandleDrop(EditorContext& context, const ViewportProjection& projection);
         void HandleBookmarks(EditorContext& context);
+        void DrawCompareMenu(EditorContext& context);
+        void DrawComparison(ImVec2 imageMax);
 
         GraphicsDevice& device_;
         Texture target_;
@@ -68,5 +71,11 @@ namespace atmos::editor
         std::optional<EntityId> clickedLight_;
         std::vector<LightIcon> lightIcons_;
         std::optional<EntityId> hoveredLight_;
+
+        // A/B comparison: a captured frame ("A") on the left of a draggable split, live on the right.
+        Texture comparison_;
+        bool comparisonCaptured_ = false;
+        bool showComparison_ = false;
+        float splitFraction_ = 0.5f;
     };
 }

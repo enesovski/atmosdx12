@@ -80,6 +80,9 @@ namespace atmos::editor
                 PropertyGrid grid("Files");
                 auto minutes = static_cast<uint32_t>(prefs.autosaveMinutes);
 
+                changed |= grid.Bool("Reload shaders on save", prefs.autoReloadShaders, defaults.autoReloadShaders,
+                                     "Watches the shader folder and recompiles when a file changes");
+
                 if (grid.UInt("Autosave (minutes)", minutes, 0, 0, 30,
                               "Writes <scene>.autosave.json while there are unsaved changes; 0 = off"))
                 {

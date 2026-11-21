@@ -41,6 +41,7 @@ namespace atmos::editor
             outlineColor = root.value("outlineColor", outlineColor);
             showStatsByDefault = root.value("showStatsByDefault", showStatsByDefault);
             autosaveMinutes = root.value("autosaveMinutes", autosaveMinutes);
+            autoReloadShaders = root.value("autoReloadShaders", autoReloadShaders);
 
             recentScenes.clear();
 
@@ -70,6 +71,7 @@ namespace atmos::editor
             { "outlineColor", outlineColor },
             { "showStatsByDefault", showStatsByDefault },
             { "autosaveMinutes", autosaveMinutes },
+            { "autoReloadShaders", autoReloadShaders },
             { "recentScenes", recent },
         };
 

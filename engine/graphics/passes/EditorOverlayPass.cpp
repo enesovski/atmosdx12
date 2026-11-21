@@ -54,6 +54,15 @@ namespace atmos
             .wireframe = true,
         });
 
+        wireframeNoDepthPipeline_ = PipelineState::CreateGraphics(device, {
+            .debugName = L"Wireframe No Depth",
+            .vertexShader = meshVs.Get(),
+            .pixelShader = wireframePs.Get(),
+            .renderTargetFormats = { outputFormat },
+            .blendMode = BlendMode::AlphaBlend,
+            .wireframe = true,
+        });
+
         maskPipeline_ = PipelineState::CreateGraphics(device, {
             .debugName = L"Selection Mask",
             .vertexShader = meshVs.Get(),
@@ -79,35 +88,38 @@ namespace atmos
 
     void EditorOverlayPass::AddToGraph(RenderGraph& graph, const GpuScene& scene, const ViewportOverlays& overlays,
                                        const DrawList& cameraDraws, const DrawList& selectionDraws,
-                                       uint32_t viewBufferIndex, RGTexture depth, RGTexture output, uint32_t width,
-                                       uint32_t height) const
+                                       uint32_t viewBufferIndex, uint32_t viewIndex, RGTexture depth, RGTexture output,
+                                       uint32_t width, uint32_t height) const
     {
         if (overlays.wireframe && cameraDraws.GetDrawCount() > 0)
-            AddWireframePass(graph, scene, cameraDraws, viewBufferIndex, depth, output);
+            AddWireframePass(graph, scene, cameraDraws, viewBufferIndex, viewIndex, depth, output);
 
         if (selectionDraws.GetDrawCount() > 0)
-            AddOutlinePasses(graph, scene, overlays, selectionDraws, viewBufferIndex, output, width, height);
+            AddOutlinePasses(graph, scene, overlays, selectionDraws, viewBufferIndex, viewIndex, output, width, height);
     }
 
     void EditorOverlayPass::AddWireframePass(RenderGraph& graph, const GpuScene& scene, const DrawList& draws,
-                                             uint32_t viewBufferIndex, RGTexture depth, RGTexture output) const
+                                             uint32_t viewBufferIndex, uint32_t viewIndex, RGTexture depth,
+                                             RGTexture output) const
     {
         graph.AddPass(L"Wireframe",
             [&](RGBuilder& builder) {
-                builder.ReadDepth(depth);
+                if (depth.IsValid())
+                    builder.ReadDepth(depth);
+
                 builder.WriteColor(output, LoadOp::Load);
             },
-            [this, &scene, &draws, viewBufferIndex](RGContext& context) {
-                context.commands.SetPipeline(wireframePipeline_);
+            [this, &scene, &draws, viewBufferIndex, viewIndex, depthTested = depth.IsValid()](RGContext& context) {
+                context.commands.SetPipeline(depthTested ? wireframePipeline_ : wireframeNoDepthPipeline_);
 
                 for (uint32_t bucket = 0; bucket < static_cast<uint32_t>(DrawBucket::Count); ++bucket)
-                    scene.RecordDraws(context.commands, draws, static_cast<DrawBucket>(bucket), viewBufferIndex, 0);
+                    scene.RecordDraws(context.commands, draws, static_cast<DrawBucket>(bucket), viewBufferIndex, viewIndex);
             });
     }
 
     void EditorOverlayPass::AddOutlinePasses(RenderGraph& graph, const GpuScene& scene, const ViewportOverlays& overlays,
-                                             const DrawList& draws, uint32_t viewBufferIndex, RGTexture output,
-                                             uint32_t width, uint32_t height) const
+                                             const DrawList& draws, uint32_t viewBufferIndex, uint32_t viewIndex,
+                                             RGTexture output, uint32_t width, uint32_t height) const
     {
         const RGTexture mask = graph.CreateTexture({
             .width = width,
@@ -121,7 +133,7 @@ namespace atmos
             [&](RGBuilder& builder) {
                 builder.WriteColor(mask, LoadOp::Clear);
             },
-            [this, &scene, &draws, viewBufferIndex](RGContext& context) {
+            [this, &scene, &draws, viewBufferIndex, viewIndex](RGContext& context) {
                 for (uint32_t index = 0; index < static_cast<uint32_t>(DrawBucket::Count); ++index)
                 {
                     const auto bucket = static_cast<DrawBucket>(index);
@@ -130,7 +142,7 @@ namespace atmos
                         continue;
 
                     context.commands.SetPipeline(IsMaskedBucket(bucket) ? maskedMaskPipeline_ : maskPipeline_);
-                    scene.RecordDraws(context.commands, draws, bucket, viewBufferIndex, 0);
+                    scene.RecordDraws(context.commands, draws, bucket, viewBufferIndex, viewIndex);
                 }
             });
 

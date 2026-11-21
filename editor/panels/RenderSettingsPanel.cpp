@@ -30,6 +30,47 @@ namespace atmos::editor
 
         constexpr uint32_t CascadeResolutions[] = { 1024, 2048, 4096 };
         constexpr const char* ShadowFilterNames[] = { "Hard", "PCF 3x3" };
+        constexpr const char* AntiAliasingNames[] = { "None", "Temporal (TAA)" };
+        constexpr const char* ExposureModeNames[] = { "Manual", "Auto (histogram)" };
+        constexpr const char* TonemapperNames[] = { "AgX", "AgX Punchy", "ACES" };
+
+        // Right-click menu of a category header; returns true when the category was reset.
+        bool ResetMenu(const char* id)
+        {
+            bool reset = false;
+
+            if (ImGui::BeginPopup(id))
+            {
+                reset = ImGui::MenuItem("Reset to Defaults");
+                ImGui::EndPopup();
+            }
+
+            return reset;
+        }
+
+        // Draws a settings category whose right-click menu resets it to `defaults` via `reset`.
+        template <typename Body, typename Reset>
+        bool Category(const char* label, const IconGlyph& icon, bool* enabled, const char* menuId, bool defaultOpen,
+                      Body&& body, Reset&& reset)
+        {
+            const widgets::SectionState section = widgets::SectionHeader(label, icon, enabled, menuId, defaultOpen);
+            bool changed = section.toggled;
+
+            if (ResetMenu(menuId))
+            {
+                reset();
+                changed = true;
+            }
+
+            if (section.open)
+            {
+                ImGui::BeginDisabled(enabled && !*enabled);
+                changed |= body();
+                ImGui::EndDisabled();
+            }
+
+            return changed;
+        }
 
         // The preset the settings match exactly, or none ("Custom").
         int FindPreset(const RenderSettings& settings)
@@ -54,19 +95,6 @@ namespace atmos::editor
             settings.maxShadowedLights = preset.maxShadowedLights;
         }
 
-        // Right-click menu of a category header; returns true when the category was reset.
-        bool ResetMenu(const char* id)
-        {
-            bool reset = false;
-
-            if (ImGui::BeginPopup(id))
-            {
-                reset = ImGui::MenuItem("Reset to Defaults");
-                ImGui::EndPopup();
-            }
-
-            return reset;
-        }
     }
 
     RenderSettingsPanel::RenderSettingsPanel() : Panel("Render Settings", Icon::RenderSettings)
@@ -105,6 +133,20 @@ namespace atmos::editor
         }
 
         ImGui::Spacing();
+
+        // Anti-aliasing
+        changed |= Category("Anti-Aliasing", Icon::Grid, nullptr, "AntiAliasingMenu", true,
+            [&] {
+                PropertyGrid grid("AntiAliasing");
+                auto method = static_cast<uint32_t>(settings.antiAliasing);
+                bool edited = grid.Enum("Method", method, AntiAliasingNames, static_cast<uint32_t>(defaults.antiAliasing),
+                                        "TAA jitters every frame and accumulates; it also upsamples a lower screen "
+                                        "percentage (viewport toolbar)");
+                settings.antiAliasing = static_cast<AntiAliasing>(method);
+                grid.ReadOnly("Screen percentage", "%.0f%% (viewport toolbar)", context.viewport.screenPercentage);
+                return edited;
+            },
+            [&] { settings.antiAliasing = defaults.antiAliasing; });
 
         // Sun shadows
         {
@@ -211,6 +253,96 @@ namespace atmos::editor
                 widgets::Tooltip("The sky is captured automatically when the sun moves");
             }
         }
+
+        // Exposure
+        changed |= Category("Exposure", Icon::Exposure, nullptr, "ExposureMenu", true,
+            [&] {
+                PropertyGrid grid("Exposure");
+                auto mode = static_cast<uint32_t>(settings.exposureMode);
+                bool edited = grid.Enum("Mode", mode, ExposureModeNames, static_cast<uint32_t>(defaults.exposureMode),
+                                        "Auto adapts to the average brightness, like an eye");
+                settings.exposureMode = static_cast<ExposureMode>(mode);
+                edited |= grid.Slider("Compensation", settings.exposureCompensation, defaults.exposureCompensation, -8.0f,
+                                      8.0f, "%.1f EV", false, "Brighter (+) or darker (-), in stops");
+
+                if (settings.exposureMode == ExposureMode::Auto)
+                {
+                    edited |= grid.Slider("Min brightness", settings.autoExposureMinEV, defaults.autoExposureMinEV, -12.0f,
+                                          settings.autoExposureMaxEV, "%.1f EV", false,
+                                          "Darkest average the eye adapts to (log2 luminance)");
+                    edited |= grid.Slider("Max brightness", settings.autoExposureMaxEV, defaults.autoExposureMaxEV,
+                                          settings.autoExposureMinEV, 12.0f, "%.1f EV", false,
+                                          "Brightest average the eye adapts to (log2 luminance)");
+                    edited |= grid.Slider("Speed up", settings.exposureSpeedUp, defaults.exposureSpeedUp, 0.1f, 10.0f,
+                                          "%.1f", false, "Adaptation rate toward brighter scenes");
+                    edited |= grid.Slider("Speed down", settings.exposureSpeedDown, defaults.exposureSpeedDown, 0.1f, 10.0f,
+                                          "%.1f", false, "Adaptation rate toward darker scenes");
+                }
+
+                return edited;
+            },
+            [&] {
+                settings.exposureMode = defaults.exposureMode;
+                settings.exposureCompensation = defaults.exposureCompensation;
+                settings.autoExposureMinEV = defaults.autoExposureMinEV;
+                settings.autoExposureMaxEV = defaults.autoExposureMaxEV;
+                settings.exposureSpeedUp = defaults.exposureSpeedUp;
+                settings.exposureSpeedDown = defaults.exposureSpeedDown;
+            });
+
+        // Bloom
+        changed |= Category("Bloom", Icon::Sun, &settings.bloom, "BloomMenu", true,
+            [&] {
+                PropertyGrid grid("Bloom");
+                return grid.Slider("Intensity", settings.bloomIntensity, defaults.bloomIntensity, 0.0f, 1.0f, "%.2f", false,
+                                   "Share of the blurred image mixed in; every bright pixel glows in proportion");
+            },
+            [&] {
+                settings.bloom = defaults.bloom;
+                settings.bloomIntensity = defaults.bloomIntensity;
+            });
+
+        // Tonemapping and color grading
+        changed |= Category("Tonemapping & Color", Icon::Image, nullptr, "TonemapMenu", true,
+            [&] {
+                PropertyGrid grid("Tonemapping");
+                auto tonemapper = static_cast<uint32_t>(settings.tonemapper);
+                bool edited = grid.Enum("Tonemapper", tonemapper, TonemapperNames, static_cast<uint32_t>(defaults.tonemapper),
+                                        "AgX: soft, hue-stable highlights (Blender). Punchy adds contrast and "
+                                        "saturation. ACES: classic filmic contrast");
+                settings.tonemapper = static_cast<Tonemapper>(tonemapper);
+                edited |= grid.Slider("White balance", settings.whiteBalanceKelvin, defaults.whiteBalanceKelvin, 2000.0f,
+                                      12000.0f, "%.0f K", false, "Light of this temperature renders as white");
+                edited |= grid.Slider("Tint", settings.whiteBalanceTint, defaults.whiteBalanceTint, -1.0f, 1.0f, "%.2f",
+                                      false, "Green (-) to magenta (+)");
+                edited |= grid.Slider("Saturation", settings.saturation, defaults.saturation, 0.0f, 2.0f);
+                edited |= grid.Slider("Contrast", settings.contrast, defaults.contrast, 0.5f, 1.5f, "%.2f", false,
+                                      "Around middle grey, in log space");
+                return edited;
+            },
+            [&] {
+                settings.tonemapper = defaults.tonemapper;
+                settings.whiteBalanceKelvin = defaults.whiteBalanceKelvin;
+                settings.whiteBalanceTint = defaults.whiteBalanceTint;
+                settings.saturation = defaults.saturation;
+                settings.contrast = defaults.contrast;
+            });
+
+        // Material quality
+        changed |= Category("Material Quality", Icon::Model, nullptr, "MaterialQualityMenu", false,
+            [&] {
+                PropertyGrid grid("MaterialQuality");
+                bool edited = grid.Bool("Specular anti-aliasing", settings.specularAntiAliasing,
+                                        defaults.specularAntiAliasing,
+                                        "Widens roughness where normals vary within a pixel, so highlights do not sparkle");
+                edited |= grid.Bool("Multiple scattering", settings.multiScatterSpecular, defaults.multiScatterSpecular,
+                                    "Restores the energy single-scatter GGX loses on rough metals");
+                return edited;
+            },
+            [&] {
+                settings.specularAntiAliasing = defaults.specularAntiAliasing;
+                settings.multiScatterSpecular = defaults.multiScatterSpecular;
+            });
 
         // Light statistics
         if (widgets::SectionHeader("Lights", Icon::PointLight, nullptr, nullptr, false).open)

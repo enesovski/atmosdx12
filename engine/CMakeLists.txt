@@ -30,6 +30,8 @@ add_library(AtmosEngine STATIC
     assets/CgltfImplementation.cpp
     assets/GltfLoader.h
     assets/GltfLoader.cpp
+    assets/ImageWriter.h
+    assets/ImageWriter.cpp
     assets/ModelCooker.h
     assets/ModelCooker.cpp
     assets/ModelData.h
@@ -101,10 +103,17 @@ add_library(AtmosEngine STATIC
     graphics/passes/ShadowPass.cpp
     graphics/passes/SkyPass.h
     graphics/passes/SkyPass.cpp
-    graphics/passes/TonemapPass.h
-    graphics/passes/TonemapPass.cpp
     graphics/passes/TransparentPass.h
     graphics/passes/TransparentPass.cpp
+
+    graphics/postprocess/AutoExposure.h
+    graphics/postprocess/AutoExposure.cpp
+    graphics/postprocess/Bloom.h
+    graphics/postprocess/Bloom.cpp
+    graphics/postprocess/TemporalAA.h
+    graphics/postprocess/TemporalAA.cpp
+    graphics/postprocess/TonemapPass.h
+    graphics/postprocess/TonemapPass.cpp
 
     graphics/Frustum.h
     graphics/Frustum.cpp
@@ -156,6 +165,8 @@ target_link_libraries(AtmosEngine
         dxcompiler
     PRIVATE
         DirectXTex
+        d3d11
+        mikktspace
         nlohmann_json::nlohmann_json
 )
 

@@ -201,6 +201,14 @@ namespace atmos::editor
             ImGui::MenuItem(WithIcon(Icon::Wireframe, "Wireframe Overlay").c_str(), nullptr, &context.viewport.wireframe);
             ImGui::Separator();
 
+            if (ImGui::MenuItem(WithIcon(Icon::Refresh, "Reload Shaders").c_str(), "Ctrl+Shift+R"))
+                context.requests.reloadShaders = true;
+
+            if (ImGui::MenuItem(WithIcon(Icon::Camera, "Screenshot").c_str(), "F12"))
+                context.requests.screenshot = true;
+
+            ImGui::Separator();
+
             if (ImGui::MenuItem(WithIcon(Icon::Refresh, "Recapture Sky Light").c_str()))
                 context.renderer.RequestSkyLightRecapture();
 
@@ -242,6 +250,7 @@ namespace atmos::editor
                 { "Ctrl+Z / Ctrl+Y", "Undo / redo" },
                 { "Ctrl+D / Del / F2", "Duplicate / delete / rename" },
                 { "Ctrl+S", "Save the scene" },
+                { "F12 / Ctrl+Shift+R", "Screenshot / reload shaders" },
                 { "F11 or F1", "Fullscreen viewport" },
             };
 

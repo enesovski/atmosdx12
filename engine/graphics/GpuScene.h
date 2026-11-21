@@ -24,12 +24,13 @@ namespace atmos
     struct DrawData
     {
         DirectX::XMFLOAT4X4 world;
-        DirectX::XMFLOAT4X4 normalMatrix;  // inverse-transpose of world
+        DirectX::XMFLOAT4X4 normalMatrix;   // inverse-transpose of world
+        DirectX::XMFLOAT4X4 previousWorld;  // previous frame's world, for motion vectors
         uint32_t materialIndex;
         uint32_t padding[3];
     };
 
-    static_assert(sizeof(DrawData) == 144);
+    static_assert(sizeof(DrawData) == 208);
 
     // Mirrors MeshRootConstants in shaders/Scene/SceneData.hlsli.
     struct MeshRootConstants
@@ -84,7 +85,8 @@ namespace atmos
         explicit GpuScene(GraphicsDevice& device);
 
         // frameIndex: the FrameScheduler slot whose fence guards the written buffers.
-        void Update(uint32_t frameIndex, const RenderScene& scene);
+        // `resetHistory` forgets the previous transforms (camera cut), so nothing reports motion.
+        void Update(uint32_t frameIndex, const RenderScene& scene, bool resetHistory = false);
 
         void Cull(const Frustum& frustum, DrawList& out, bool includeTransparent) const;
 
@@ -116,6 +118,10 @@ namespace atmos
         FrameStructuredBuffer<MaterialGpuData> materials_;
         std::vector<DrawRecord> draws_;
         std::unordered_map<const Material*, uint32_t> materialSlots_;
+
+        // World matrices by instance key (entity, instance within the entity), this and the previous frame.
+        std::unordered_map<uint64_t, DirectX::XMFLOAT4X4> previousWorlds_;
+        std::unordered_map<uint64_t, DirectX::XMFLOAT4X4> currentWorlds_;
         GpuSceneStats stats_;
         uint32_t frameIndex_ = 0;
         bool overflowReported_ = false;

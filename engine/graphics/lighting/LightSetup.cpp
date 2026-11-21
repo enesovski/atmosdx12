@@ -73,6 +73,12 @@ namespace atmos
         SetupLocalLights(scene, view);
     }
 
+    uint32_t LightSetup::AddCameraView(const XMFLOAT4X4& viewProjection, const XMFLOAT3& position)
+    {
+        views_.push_back(MakeViewData(XMLoadFloat4x4(&viewProjection), position, 0.0f, { 1.0f, 1.0f, 0.0f, 0.0f }));
+        return static_cast<uint32_t>(views_.size() - 1);
+    }
+
     // Stable cascades: each cascade is a bounding sphere of its frustum slice, so its size does not
     // change as the camera turns, and its center snaps to whole shadow texels, so edges do not shimmer.
     void LightSetup::SetupSun(const RenderScene& scene, const RenderView& view)
@@ -272,6 +278,7 @@ namespace atmos
         constants.imageBasedLightingEnabled = settings.imageBasedLighting;
         constants.ambientIntensity = settings.ambientIntensity;
         constants.reflectionIntensity = settings.reflectionIntensity;
+        constants.multiScatterEnabled = settings.multiScatterSpecular;
         constants.shadowFilter = static_cast<uint32_t>(settings.shadowFilter);
         constants.debugView = static_cast<uint32_t>(settings.debugView);
         return constants;

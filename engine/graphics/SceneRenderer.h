@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/GpuScene.h"
+#include "graphics/ShaderInterop.h"
 #include "graphics/lighting/LightSetup.h"
 #include "graphics/lighting/SkyLight.h"
 #include "graphics/passes/DeferredLightingPass.h"
@@ -10,10 +11,18 @@
 #include "graphics/passes/LightClusteringPass.h"
 #include "graphics/passes/ShadowPass.h"
 #include "graphics/passes/SkyPass.h"
-#include "graphics/passes/TonemapPass.h"
 #include "graphics/passes/TransparentPass.h"
+#include "graphics/postprocess/AutoExposure.h"
+#include "graphics/postprocess/Bloom.h"
+#include "graphics/postprocess/TemporalAA.h"
+#include "graphics/postprocess/TonemapPass.h"
 
+#include <DirectXMath.h>
+
+#include <chrono>
 #include <cstdint>
+#include <functional>
+#include <optional>
 #include <vector>
 
 namespace atmos
@@ -31,23 +40,33 @@ namespace atmos
         uint32_t shadowDraws = 0;
     };
 
+    // Called right after tonemapping with the output texture (before editor overlays), e.g. to copy it.
+    using PostTonemapHook = std::function<void(RenderGraph&, RGTexture output)>;
+
     // Renders the scene for one camera, deferred (Unreal's DeferredShadingSceneRenderer):
-    //   Prepare()   CPU: draw data, lights, shadow views, per-view culling, uploads
-    //   AddPasses() GPU: shadows, depth prepass, GBuffer, light grid, lighting, sky, transparents, tonemap,
-    //               then editor overlays (wireframe, selection outline) when the scene asks for them
+    //   Prepare()   CPU: jitter, draw data, lights, shadow views, per-view culling, view constants
+    //   AddPasses() GPU: shadows, depth prepass, GBuffer, light grid, lighting, sky, transparents at the
+    //               render resolution; then TAA (upsampling to the output), auto exposure, bloom and
+    //               tonemapping; then editor overlays when the scene asks for them
     class SceneRenderer
     {
     public:
         SceneRenderer(GraphicsDevice& device, const ShaderCompiler& compiler);
 
-        void Prepare(uint32_t frameIndex, const RenderScene& scene, const RenderView& view, uint32_t width,
-                     uint32_t height);
-        void AddPasses(RenderGraph& graph, const RenderScene& scene, RGTexture output);
+        // `view` is unjittered; TAA jitter is applied here. Returns the constants to bind for the frame.
+        ViewConstants Prepare(uint32_t frameIndex, const RenderScene& scene, const RenderView& view, uint32_t renderWidth,
+                              uint32_t renderHeight, uint32_t outputWidth, uint32_t outputHeight);
+        void AddPasses(RenderGraph& graph, const RenderScene& scene, RGTexture output,
+                       const PostTonemapHook& postTonemap = {});
 
         const SceneRenderStats& GetStats() const { return stats_; }
         void RequestSkyLightRecapture() { skyLight_.RequestRecapture(); }
 
     private:
+        bool IsCameraCut(const RenderView& view) const;
+        void AddPostProcessing(RenderGraph& graph, const RenderScene& scene, RGTexture sceneColor, RGTexture depth,
+                               RGTexture velocity, RGTexture output, const PostTonemapHook& postTonemap);
+
         GpuScene gpuScene_;
         LightSetup lightSetup_;
         FrameStructuredBuffer<ViewData> viewBuffer_;
@@ -61,6 +80,9 @@ namespace atmos
         DeferredLightingPass deferredLightingPass_;
         SkyPass skyPass_;
         TransparentPass transparentPass_;
+        TemporalAA temporalAA_;
+        AutoExposure autoExposure_;
+        Bloom bloom_;
         TonemapPass tonemapPass_;
         EditorOverlayPass editorOverlayPass_;
 
@@ -69,7 +91,21 @@ namespace atmos
         std::vector<DrawList> shadowDrawLists_;
         LightingConstants lightingConstants_{};
         SceneRenderStats stats_;
-        uint32_t width_ = 0;
-        uint32_t height_ = 0;
+
+        uint32_t renderWidth_ = 0;
+        uint32_t renderHeight_ = 0;
+        uint32_t outputWidth_ = 0;
+        uint32_t outputHeight_ = 0;
+        uint32_t overlayViewIndex_ = 0;  // the unjittered camera, so overlays do not shimmer
+        uint32_t frameNumber_ = 0;
+
+        // Temporal state
+        bool temporalActive_ = false;
+        bool resetHistory_ = true;
+        std::optional<DirectX::XMFLOAT4X4> previousViewProjection_;
+        DirectX::XMFLOAT3 previousCameraPosition_{};
+        DirectX::XMFLOAT3 previousCameraForward_{};
+        std::chrono::steady_clock::time_point lastFrameTime_{};
+        float deltaSeconds_ = 0.0f;
     };
 }

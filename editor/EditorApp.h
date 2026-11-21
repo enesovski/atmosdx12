@@ -93,6 +93,8 @@ namespace atmos::editor
         void FocusSelection();
         void UpdateWindowTitle();
         void Autosave(float deltaSeconds);
+        void WatchShaders(float deltaSeconds);
+        void TakeScreenshot();
 
         std::filesystem::path FindStartupScene(const EditorOptions& options) const;
 
@@ -131,6 +133,8 @@ namespace atmos::editor
         std::optional<LayoutPreset> pendingLayout_;
         float fullscreenHintSeconds_ = 0.0f;
         float autosaveSeconds_ = 0.0f;
+        float shaderWatchSeconds_ = 0.0f;
+        std::filesystem::file_time_type shaderWriteTime_{};
         std::wstring windowTitle_;
         bool windowShown_ = false;
     };

@@ -62,6 +62,22 @@ float3 GetShadingNormal(MeshVertex input, MaterialData material, bool isFrontFac
     return normalize(tangent * xy.x + bitangent * xy.y + normal * z);
 }
 
+// Specular anti-aliasing (Tokuyoshi & Kaplanyan 2019): widen roughness where the shading normal
+// changes faster than a pixel can resolve, so sub-pixel highlights do not sparkle.
+float ApplySpecularAntiAliasing(float3 normal, float roughness)
+{
+    const float SigmaSquared = 0.25;  // screen-space filter variance
+    const float MaxKernel = 0.18;
+
+    float3 dndu = ddx(normal);
+    float3 dndv = ddy(normal);
+    float variance = SigmaSquared * (dot(dndu, dndu) + dot(dndv, dndv));
+    float kernel = min(2.0 * variance, MaxKernel);
+
+    float alpha = roughness * roughness;
+    return sqrt(sqrt(saturate(alpha * alpha + kernel)));
+}
+
 MaterialSurface EvaluateMaterial(MeshVertex input, bool isFrontFace)
 {
     MaterialData material = LoadMaterial(input.materialIndex);
@@ -75,6 +91,9 @@ MaterialSurface EvaluateMaterial(MeshVertex input, bool isFrontFace)
     surface.normal = GetShadingNormal(input, material, isFrontFace);
     surface.metallic = saturate(material.metallicFactor * metallicRoughness.b);
     surface.roughness = saturate(material.roughnessFactor * metallicRoughness.g);
+
+    if (View.flags & ViewFlagSpecularAntiAliasing)
+        surface.roughness = ApplySpecularAntiAliasing(surface.normal, surface.roughness);
     surface.occlusion = SampleMaterialTexture(material.occlusionTexture, input.uv).r;
     surface.emissive = material.emissiveFactor * SampleMaterialTexture(material.emissiveTexture, input.uv).rgb;
     return surface;

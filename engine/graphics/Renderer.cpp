@@ -3,8 +3,14 @@
 #include "graphics/RenderScene.h"
 #include "graphics/RenderView.h"
 #include "graphics/ShaderInterop.h"
+#include "assets/ImageWriter.h"
 #include "core/Log.h"
+#include "core/StringUtils.h"
 #include "platform/Paths.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
 
 #include <unordered_map>
 
@@ -14,30 +20,21 @@ namespace atmos
 {
     namespace
     {
-        ViewConstants BuildViewConstants(const RenderView& view, FXMMATRIX viewProjection, uint32_t width,
-                                         uint32_t height, uint64_t frameNumber)
+        uint32_t ScaleSize(uint32_t size, float percentage)
         {
-            ViewConstants constants{};
-            constants.view = view.viewMatrix;
-            constants.projection = view.projectionMatrix;
-            XMStoreFloat4x4(&constants.viewProjection, viewProjection);
-            XMStoreFloat4x4(&constants.inverseViewProjection, XMMatrixInverse(nullptr, viewProjection));
-            constants.cameraPosition = view.position;
-            constants.frameNumber = static_cast<uint32_t>(frameNumber);
-            constants.viewportSize = { static_cast<float>(width), static_cast<float>(height) };
-            constants.inverseViewportSize = { 1.0f / width, 1.0f / height };
-            return constants;
+            return std::max(1u, static_cast<uint32_t>(std::lround(size * std::clamp(percentage, 25.0f, 100.0f) / 100.0f)));
         }
     }
 
-    Renderer::Renderer(HWND window, uint32_t width, uint32_t height, const GraphicsDeviceOptions& options)
+    Renderer::Renderer(HWND window, uint32_t width, uint32_t height, const GraphicsDeviceOptions& options,
+                       const std::filesystem::path& shaderDirectory)
         : device_(options),
           swapChain_(device_, window, width, height),
           frameScheduler_(device_),
           uploadAllocator_(device_.GetNativeDevice(), GraphicsConfig::UploadBytesPerFrame,
                            GraphicsConfig::FramesInFlight),
           commandContext_(device_, uploadAllocator_),
-          shaderCompiler_(GetExecutableDirectory() / "shaders"),
+          shaderCompiler_(shaderDirectory.empty() ? GetExecutableDirectory() / "shaders" : shaderDirectory),
           transientPool_(device_),
           gpuProfiler_(device_),
           sceneRenderer_(std::make_unique<SceneRenderer>(device_, shaderCompiler_))
@@ -84,18 +81,22 @@ namespace atmos
             commandContext_.Begin(frameScheduler_.GetCommandList());
             gpuProfiler_.BeginFrame(frameScheduler_.GetCommandList(), frameIndex);
 
-            const XMMATRIX viewProjection = XMLoadFloat4x4(&view.viewMatrix) * XMLoadFloat4x4(&view.projectionMatrix);
-            commandContext_.SetGlobalConstantBuffer(RootSlot::ViewConstants,
-                                                    BuildViewConstants(view, viewProjection, width, height, frameNumber_));
+            const uint32_t renderWidth = ScaleSize(width, scene.settings.screenPercentage);
+            const uint32_t renderHeight = ScaleSize(height, scene.settings.screenPercentage);
+            commandContext_.SetGlobalConstantBuffer(
+                RootSlot::ViewConstants,
+                sceneRenderer_->Prepare(frameIndex, scene, view, renderWidth, renderHeight, width, height));
 
-            sceneRenderer_->Prepare(frameIndex, scene, view, width, height);
+            const std::optional<std::filesystem::path> screenshot = std::exchange(pendingScreenshot_, std::nullopt);
+            Texture* copyDestination = std::exchange(pendingCopy_, nullptr);
 
             RenderGraph graph(transientPool_);
             const RGTexture backBuffer = graph.ImportTexture(swapChain_.GetCurrentBackBuffer(), D3D12_RESOURCE_STATE_PRESENT);
             const RGTexture sceneTarget =
                 target ? graph.ImportTexture(*target, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE) : RGTexture{};
 
-            sceneRenderer_->AddPasses(graph, scene, target ? sceneTarget : backBuffer);
+            sceneRenderer_->AddPasses(graph, scene, target ? sceneTarget : backBuffer,
+                                      MakeCaptureHook(copyDestination, screenshot.has_value(), width, height));
             AddOverlayPass(graph, backBuffer, sceneTarget, overlay);
             graph.Execute(commandContext_, &gpuProfiler_);
             UpdateFrameStats(graph, width, height);
@@ -111,7 +112,9 @@ namespace atmos
             transientPool_.EndFrame();
 
             device_.LogDebugMessages();
-            ++frameNumber_;
+
+            if (screenshot)
+                SaveScreenshot(*screenshot, width, height);
         }
         catch (const DxException& e)
         {
@@ -121,6 +124,129 @@ namespace atmos
                 device_.LogDeviceRemovedInfo();
 
             throw;
+        }
+    }
+
+    bool Renderer::ReloadShaders()
+    {
+        frameScheduler_.Flush();
+
+        try
+        {
+            auto reloaded = std::make_unique<SceneRenderer>(device_, shaderCompiler_);
+            sceneRenderer_ = std::move(reloaded);
+            log::Info("Shaders reloaded");
+            return true;
+        }
+        catch (const std::exception& e)
+        {
+            log::Error("Shader reload failed; keeping the previous shaders. {}", e.what());
+            return false;
+        }
+    }
+
+    PostTonemapHook Renderer::MakeCaptureHook(Texture* copyDestination, bool screenshot, uint32_t width, uint32_t height)
+    {
+        if (!copyDestination && !screenshot)
+            return {};
+
+        return [this, copyDestination, screenshot, width, height](RenderGraph& graph, RGTexture output) {
+            if (copyDestination && copyDestination->GetWidth() == width && copyDestination->GetHeight() == height)
+            {
+                const RGTexture destination =
+                    graph.ImportTexture(*copyDestination, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+
+                graph.AddPass(L"Capture Copy",
+                    [&](RGBuilder& builder) {
+                        builder.CopySource(output);
+                        builder.CopyDestination(destination);
+                    },
+                    [output, destination](RGContext& context) {
+                        context.commands.CopyTexture(context.GetTexture(destination), context.GetTexture(output));
+                    });
+            }
+
+            if (!screenshot)
+                return;
+
+            // Readback memory laid out as the copy requires (rows aligned to 256 bytes).
+            D3D12_RESOURCE_DESC desc{};
+            desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+            desc.Width = width;
+            desc.Height = height;
+            desc.DepthOrArraySize = 1;
+            desc.MipLevels = 1;
+            desc.Format = GraphicsConfig::BackBufferFormat;
+            desc.SampleDesc.Count = 1;
+
+            device_.GetNativeDevice()->GetCopyableFootprints(&desc, 0, 1, 0, &screenshotFootprint_, nullptr, nullptr,
+                                                             &screenshotBytes_);
+
+            D3D12_HEAP_PROPERTIES heap{};
+            heap.Type = D3D12_HEAP_TYPE_READBACK;
+            D3D12_RESOURCE_DESC bufferDesc{};
+            bufferDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+            bufferDesc.Width = screenshotBytes_;
+            bufferDesc.Height = 1;
+            bufferDesc.DepthOrArraySize = 1;
+            bufferDesc.MipLevels = 1;
+            bufferDesc.SampleDesc.Count = 1;
+            bufferDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+            ThrowIfFailed(device_.GetNativeDevice()->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &bufferDesc,
+                                                                             D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                                             IID_PPV_ARGS(&screenshotReadback_)),
+                          "Failed to create screenshot readback buffer");
+            SetDebugName(screenshotReadback_.Get(), L"Screenshot Readback");
+
+            graph.AddPass(L"Screenshot",
+                [&](RGBuilder& builder) {
+                    builder.CopySource(output);
+                    builder.SetSideEffects();
+                },
+                [this, output](RGContext& context) {
+                    context.commands.CopyTextureToReadback(screenshotReadback_.Get(), screenshotFootprint_,
+                                                           context.GetTexture(output));
+                });
+        };
+    }
+
+    void Renderer::SaveScreenshot(const std::filesystem::path& path, uint32_t width, uint32_t height)
+    {
+        frameScheduler_.Flush();
+
+        void* mapped = nullptr;
+        const D3D12_RANGE range{ 0, static_cast<SIZE_T>(screenshotBytes_) };
+
+        if (FAILED(screenshotReadback_->Map(0, &range, &mapped)))
+        {
+            log::Error("Screenshot readback failed");
+            return;
+        }
+
+        // Rows are 256-byte aligned in the readback buffer; repack them tightly.
+        const uint32_t rowBytes = width * 4;
+        std::vector<uint8_t> pixels(static_cast<size_t>(rowBytes) * height);
+
+        for (uint32_t row = 0; row < height; ++row)
+        {
+            std::memcpy(pixels.data() + static_cast<size_t>(row) * rowBytes,
+                        static_cast<const uint8_t*>(mapped) + static_cast<size_t>(row) * screenshotFootprint_.Footprint.RowPitch,
+                        rowBytes);
+        }
+
+        const D3D12_RANGE noWrite{ 0, 0 };
+        screenshotReadback_->Unmap(0, &noWrite);
+        screenshotReadback_.Reset();
+
+        try
+        {
+            SavePng(path, width, height, rowBytes, pixels.data());
+            log::Info("Saved screenshot {}", ToUtf8(path.wstring()));
+        }
+        catch (const std::exception& e)
+        {
+            log::Error("{}", e.what());
         }
     }
 

@@ -16,7 +16,7 @@ namespace atmos
     namespace
     {
         // Bump when ModelData or the importer changes so old cache files are re-cooked.
-        constexpr uint32_t FormatVersion = 1;
+        constexpr uint32_t FormatVersion = 2;  // 2: MikkTSpace tangents
         constexpr uint32_t Magic = 0x4C444D41;  // "AMDL"
 
         class BinaryWriter

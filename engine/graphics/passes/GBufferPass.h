@@ -14,19 +14,22 @@ namespace atmos
 
     struct GBufferTargets
     {
-        RGTexture a;  // base color, occlusion
-        RGTexture b;  // octahedral normal, shading model
-        RGTexture c;  // metallic, roughness
+        RGTexture a;         // base color, occlusion
+        RGTexture b;         // octahedral normal, shading model
+        RGTexture c;         // metallic, roughness
+        RGTexture velocity;  // screen-space motion (UV units, current - previous)
     };
 
-    // Writes material properties for deferred lighting (layout in shaders/Scene/GBuffer.hlsli) and
-    // emissive straight into scene color. Uses EQUAL depth against the prepass.
+    // Writes material properties for deferred lighting (layout in shaders/Scene/GBuffer.hlsli),
+    // emissive straight into scene color, and motion vectors. Uses EQUAL depth against the prepass.
+    // Sky pixels keep a cleared velocity; TAA reprojects them from depth.
     class GBufferPass
     {
     public:
         static constexpr DXGI_FORMAT FormatA = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
         static constexpr DXGI_FORMAT FormatB = DXGI_FORMAT_R10G10B10A2_UNORM;
         static constexpr DXGI_FORMAT FormatC = DXGI_FORMAT_R8G8B8A8_UNORM;
+        static constexpr DXGI_FORMAT VelocityFormat = DXGI_FORMAT_R16G16_FLOAT;
 
         GBufferPass(const GraphicsDevice& device, const ShaderCompiler& compiler);
 

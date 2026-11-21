@@ -26,6 +26,8 @@ namespace atmos
         ComPtr<IDxcBlob> Compile(std::wstring_view fileName, std::wstring_view entryPoint,
                                  ShaderStage stage) const;
 
+        const std::filesystem::path& GetShaderDirectory() const { return shaderDirectory_; }
+
     private:
         std::filesystem::path shaderDirectory_;
         ComPtr<IDxcUtils> utils_;

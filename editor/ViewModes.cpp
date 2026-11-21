@@ -12,8 +12,10 @@ namespace atmos::editor
             { "Roughness", "Buffer Visualization", DebugView::Roughness },
             { "Metallic", "Buffer Visualization", DebugView::Metallic },
             { "Ambient Occlusion", "Buffer Visualization", DebugView::AmbientOcclusion },
+            { "Motion Vectors", "Buffer Visualization", DebugView::MotionVectors },
             { "Shadow Cascades", "Lighting Debug", DebugView::ShadowCascades },
             { "Light Complexity", "Lighting Debug", DebugView::LightComplexity },
+            { "Exposure", "Post Processing", DebugView::Exposure },
         };
     }
 

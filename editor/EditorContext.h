@@ -63,7 +63,7 @@ namespace atmos::editor
         bool showLightRanges = true;  // for selected lights
         bool showSelectionOutline = true;
         bool wireframe = false;
-        float resolutionScale = 1.0f;
+        float screenPercentage = 100.0f;  // internal resolution; TAA upsamples to the panel size
     };
 
     // CPU and GPU frame times for the profiler graph.
@@ -100,6 +100,8 @@ namespace atmos::editor
         bool focusSelection = false;
         bool toggleFullscreen = false;
         bool showPreferences = false;
+        bool screenshot = false;
+        bool reloadShaders = false;
         std::optional<LayoutPreset> layout;
     };
 

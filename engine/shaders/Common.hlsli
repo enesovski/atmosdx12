@@ -8,18 +8,27 @@
 
 static const float PI = 3.14159265359;
 
-// Mirrors atmos::ViewConstants (graphics/ShaderInterop.h). Always the camera.
+// Mirrors atmos::ViewConstants (graphics/ShaderInterop.h). Always the camera; `viewProjection`
+// includes the TAA jitter, so it matches the depth buffer.
 struct ViewConstants
 {
     float4x4 view;
     float4x4 projection;
     float4x4 viewProjection;
     float4x4 inverseViewProjection;
+    float4x4 unjitteredViewProjection;
+    float4x4 previousViewProjection;  // unjittered, previous frame
     float3 cameraPosition;
     uint frameNumber;
-    float2 viewportSize;
+    float2 viewportSize;              // internal (render) resolution
     float2 inverseViewportSize;
+    float2 jitter;                    // render pixels
+    float textureMipBias;
+    uint flags;
 };
+
+// Mirrors atmos::ViewFlags.
+static const uint ViewFlagSpecularAntiAliasing = 1u << 0;
 
 ConstantBuffer<ViewConstants> View : register(b1);
 
@@ -65,6 +74,17 @@ float3 ReconstructWorldPosition(float2 uv, float deviceDepth)
 float GetViewDepth(float3 worldPosition)
 {
     return mul(float4(worldPosition, 1.0), View.view).z;
+}
+
+float2 ClipToUv(float4 clipPosition)
+{
+    float2 ndc = clipPosition.xy / clipPosition.w;
+    return float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+}
+
+float Luminance(float3 color)
+{
+    return dot(color, float3(0.2126, 0.7152, 0.0722));
 }
 
 #endif

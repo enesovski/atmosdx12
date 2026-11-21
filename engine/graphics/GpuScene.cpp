@@ -49,20 +49,37 @@ namespace atmos
         draws_.reserve(MaxDraws);
     }
 
-    void GpuScene::Update(uint32_t frameIndex, const RenderScene& scene)
+    void GpuScene::Update(uint32_t frameIndex, const RenderScene& scene, bool resetHistory)
     {
         frameIndex_ = frameIndex;
         stats_ = { .instances = static_cast<uint32_t>(scene.meshInstances.size()) };
         draws_.clear();
         materialSlots_.clear();
 
+        std::swap(previousWorlds_, currentWorlds_);
+        currentWorlds_.clear();
+
+        if (resetHistory)
+            previousWorlds_.clear();
+
         DrawData* drawData = drawData_.GetMappedData(frameIndex);
+        uint32_t lastEntity = NoEntity;
+        uint32_t instanceInEntity = 0;
 
         for (const MeshInstance& instance : scene.meshInstances)
         {
             const XMMATRIX world = XMLoadFloat4x4(&instance.world);
             XMFLOAT4X4 normalMatrix;
             XMStoreFloat4x4(&normalMatrix, XMMatrixTranspose(XMMatrixInverse(nullptr, world)));
+
+            // Instances of an entity arrive together, so (entity, ordinal) identifies one across frames.
+            instanceInEntity = instance.entity == lastEntity ? instanceInEntity + 1 : 0;
+            lastEntity = instance.entity;
+            const uint64_t key = (static_cast<uint64_t>(instance.entity) << 32) | instanceInEntity;
+            currentWorlds_[key] = instance.world;
+
+            const auto previous = previousWorlds_.find(key);
+            const XMFLOAT4X4& previousWorld = previous != previousWorlds_.end() ? previous->second : instance.world;
 
             const std::span<const Submesh> submeshes = instance.mesh->GetSubmeshes();
 
@@ -78,7 +95,7 @@ namespace atmos
                 }
 
                 const Material& material = *instance.materials[submeshes[s].materialIndex];
-                drawData[draws_.size()] = { instance.world, normalMatrix, GetMaterialSlot(material), {} };
+                drawData[draws_.size()] = { instance.world, normalMatrix, previousWorld, GetMaterialSlot(material), {} };
 
                 DrawRecord& record =
                     draws_.emplace_back(DrawRecord{ instance.mesh, s, GetBucket(material.data), instance.entity, {} });

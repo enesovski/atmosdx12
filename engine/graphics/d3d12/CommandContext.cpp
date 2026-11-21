@@ -236,6 +236,30 @@ namespace atmos
         commandList_->Dispatch(groupCountX, groupCountY, groupCountZ);
     }
 
+    void CommandContext::CopyTexture(Texture& destination, Texture& source)
+    {
+        FlushBarriers();
+        commandList_->CopyResource(destination.GetResource(), source.GetResource());
+    }
+
+    void CommandContext::CopyTextureToReadback(ID3D12Resource* readback, const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& footprint,
+                                               Texture& source)
+    {
+        FlushBarriers();
+
+        D3D12_TEXTURE_COPY_LOCATION destination{};
+        destination.pResource = readback;
+        destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        destination.PlacedFootprint = footprint;
+
+        D3D12_TEXTURE_COPY_LOCATION sourceLocation{};
+        sourceLocation.pResource = source.GetResource();
+        sourceLocation.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        sourceLocation.SubresourceIndex = 0;
+
+        commandList_->CopyTextureRegion(&destination, 0, 0, 0, &sourceLocation, nullptr);
+    }
+
     void CommandContext::BeginEvent(const wchar_t* name)
     {
         // Metadata 0 marks a plain UTF-16 string, understood by PIX and RenderDoc.

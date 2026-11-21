@@ -1,73 +1,221 @@
 {
-  "version": 1,
-  "environment": {
-    "sunAzimuthDegrees": 115.0,
-    "sunElevationDegrees": 60.0,
-    "sunIntensity": 8.0,
-    "exposure": 1.0
-  },
   "camera": {
-    "position": [-7.5, 2.2, -0.3],
-    "yawDegrees": 90.0,
-    "pitchDegrees": 8.0,
-    "fovDegrees": 65.0
+    "fovDegrees": 65.0,
+    "pitchDegrees": 18.600017547607422,
+    "position": [
+      -7.505054950714111,
+      0.7086271643638611,
+      0.09828907251358032
+    ],
+    "yawDegrees": 87.49998474121094
   },
   "entities": [
     {
+      "model": "../assets/glTF-Sample-Assets/Models/Sponza/glTF/Sponza.gltf",
       "name": "Sponza",
       "parent": -1,
-      "position": [0.0, 0.0, 0.0],
-      "rotationDegrees": [0.0, 0.0, 0.0],
-      "scale": [1.0, 1.0, 1.0],
-      "model": "../assets/glTF-Sample-Assets/Models/Sponza/glTF/Sponza.gltf"
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotationDegrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
     },
     {
+      "light": {
+        "castsShadows": true,
+        "color": [
+          1.0,
+          0.550000011920929,
+          0.25
+        ],
+        "intensity": 12.0,
+        "range": 8.0,
+        "type": "point"
+      },
       "name": "Fire West",
       "parent": -1,
-      "position": [-9.5, 1.2, 3.8],
-      "rotationDegrees": [0.0, 0.0, 0.0],
-      "scale": [1.0, 1.0, 1.0],
-      "light": { "type": "point", "color": [1.0, 0.55, 0.25], "intensity": 12.0, "range": 8.0, "castsShadows": true }
+      "position": [
+        -9.5,
+        1.2000000476837158,
+        3.799999952316284
+      ],
+      "rotationDegrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
     },
     {
+      "light": {
+        "castsShadows": true,
+        "color": [
+          1.0,
+          0.550000011920929,
+          0.25
+        ],
+        "intensity": 12.0,
+        "range": 8.0,
+        "type": "point"
+      },
       "name": "Fire East",
       "parent": -1,
-      "position": [8.5, 1.2, -3.8],
-      "rotationDegrees": [0.0, 0.0, 0.0],
-      "scale": [1.0, 1.0, 1.0],
-      "light": { "type": "point", "color": [1.0, 0.55, 0.25], "intensity": 12.0, "range": 8.0, "castsShadows": true }
+      "position": [
+        8.5,
+        1.2000000476837158,
+        -3.799999952316284
+      ],
+      "rotationDegrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
     },
     {
+      "light": {
+        "castsShadows": false,
+        "color": [
+          0.3499999940395355,
+          0.550000011920929,
+          1.0
+        ],
+        "intensity": 8.0,
+        "range": 7.0,
+        "type": "point"
+      },
       "name": "Gallery Blue",
       "parent": -1,
-      "position": [0.0, 6.5, 4.5],
-      "rotationDegrees": [0.0, 0.0, 0.0],
-      "scale": [1.0, 1.0, 1.0],
-      "light": { "type": "point", "color": [0.35, 0.55, 1.0], "intensity": 8.0, "range": 7.0, "castsShadows": false }
+      "position": [
+        0.0,
+        1.0001389980316162,
+        -0.3555242419242859
+      ],
+      "rotationDegrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
     },
     {
+      "light": {
+        "castsShadows": false,
+        "color": [
+          0.44999998807907104,
+          1.0,
+          0.5
+        ],
+        "intensity": 8.0,
+        "range": 7.0,
+        "type": "point"
+      },
       "name": "Gallery Green",
       "parent": -1,
-      "position": [0.0, 6.5, -4.5],
-      "rotationDegrees": [0.0, 0.0, 0.0],
-      "scale": [1.0, 1.0, 1.0],
-      "light": { "type": "point", "color": [0.45, 1.0, 0.5], "intensity": 8.0, "range": 7.0, "castsShadows": false }
+      "position": [
+        0.0,
+        6.5,
+        -4.5
+      ],
+      "rotationDegrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
     },
     {
+      "light": {
+        "castsShadows": true,
+        "color": [
+          1.0,
+          0.949999988079071,
+          0.8500000238418579
+        ],
+        "innerConeDegrees": 18.0,
+        "intensity": 60.0,
+        "outerConeDegrees": 28.0,
+        "range": 16.0,
+        "type": "spot"
+      },
       "name": "Atrium Spot",
       "parent": -1,
-      "position": [3.0, 9.0, 0.0],
-      "rotationDegrees": [70.0, 90.0, 0.0],
-      "scale": [1.0, 1.0, 1.0],
-      "light": {
-        "type": "spot",
-        "color": [1.0, 0.95, 0.85],
-        "intensity": 60.0,
-        "range": 16.0,
-        "innerConeDegrees": 18.0,
-        "outerConeDegrees": 28.0,
-        "castsShadows": true
-      }
+      "position": [
+        3.0,
+        9.0,
+        0.0
+      ],
+      "rotationDegrees": [
+        70.0,
+        90.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
     }
-  ]
+  ],
+  "environment": {
+    "sunAzimuthDegrees": 115.0,
+    "sunElevationDegrees": 60.0,
+    "sunIntensity": 8.0
+  },
+  "renderSettings": {
+    "ambientIntensity": 1.0099999904632568,
+    "antiAliasing": "taa",
+    "autoExposureMaxEV": 6.0,
+    "autoExposureMinEV": -6.0,
+    "bloom": true,
+    "bloomIntensity": 0.13,
+    "cascadeResolution": 2048,
+    "cascadeSplitLambda": 0.75,
+    "contrast": 1.0,
+    "exposureCompensation": 0.0,
+    "exposureMode": "auto",
+    "exposureSpeedDown": 1.5,
+    "exposureSpeedUp": 3.0,
+    "imageBasedLighting": true,
+    "localShadows": true,
+    "maxShadowedLights": 8,
+    "multiScatterSpecular": true,
+    "reflectionIntensity": 1.090000033378601,
+    "saturation": 1.0,
+    "shadowDistance": 60.0,
+    "shadowFilter": "pcf",
+    "shadowNormalOffset": 1.5,
+    "specularAntiAliasing": true,
+    "sunShadows": true,
+    "tonemapper": "agx-punchy",
+    "whiteBalanceKelvin": 6500.0,
+    "whiteBalanceTint": 0.0
+  },
+  "version": 2
 }

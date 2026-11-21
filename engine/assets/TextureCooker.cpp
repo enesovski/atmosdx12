@@ -1,12 +1,16 @@
 #include "assets/TextureCooker.h"
 #include "assets/AssetCache.h"
+#include "core/Log.h"
 #include "core/StringUtils.h"
 
 #include <DirectXTex.h>
+#include <d3d11.h>
 #include <objbase.h>
+#include <wrl/client.h>
 
 #include <cstring>
 #include <format>
+#include <mutex>
 #include <stdexcept>
 #include <thread>
 
@@ -15,7 +19,7 @@ namespace atmos
     namespace
     {
         // Bump when the cooking settings change so old cache files are ignored.
-        constexpr std::string_view CookerVersion = "tex-v2";
+        constexpr std::string_view CookerVersion = "tex-v3";  // 3: BC7 color on the GPU
 
         // WIC needs COM on whichever worker thread decodes images.
         struct ComThreadScope
@@ -48,13 +52,53 @@ namespace atmos
             return "";
         }
 
+        // Color textures (base color, emissive) use BC7, compressed with DirectCompute: it keeps smooth
+        // gradients and alpha far better than BC1/BC3 but is too slow on the CPU. This is the cooker's
+        // own D3D11 device, not the renderer's; its immediate context is single-threaded, so the
+        // workers take turns.
+        class GpuCompressor
+        {
+        public:
+            static GpuCompressor& Get()
+            {
+                static GpuCompressor compressor;
+                return compressor;
+            }
+
+            bool IsAvailable() const { return device_ != nullptr; }
+
+            HRESULT Compress(const DirectX::ScratchImage& source, DXGI_FORMAT format, DirectX::ScratchImage& result)
+            {
+                const std::lock_guard lock(mutex_);
+                return DirectX::Compress(device_.Get(), source.GetImages(), source.GetImageCount(), source.GetMetadata(),
+                                         format, DirectX::TEX_COMPRESS_DEFAULT, DirectX::TEX_ALPHA_WEIGHT_DEFAULT,
+                                         result);
+            }
+
+        private:
+            GpuCompressor()
+            {
+                if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION,
+                                             &device_, nullptr, nullptr)))
+                {
+                    log::Warning("No D3D11 device for BC7 compression; color textures use BC1/BC3");
+                }
+            }
+
+            Microsoft::WRL::ComPtr<ID3D11Device> device_;
+            std::mutex mutex_;
+        };
+
         // BC1/BC3/BC5 compress in milliseconds on the CPU (Unreal's default formats too).
-        // BC7 looks better but needs a GPU compressor to cook in reasonable time.
         DXGI_FORMAT GetCompressedFormat(TextureKind kind, bool hasAlpha)
         {
             switch (kind)
             {
-                case TextureKind::Color:     return hasAlpha ? DXGI_FORMAT_BC3_UNORM_SRGB : DXGI_FORMAT_BC1_UNORM_SRGB;
+                case TextureKind::Color:
+                    if (GpuCompressor::Get().IsAvailable())
+                        return DXGI_FORMAT_BC7_UNORM_SRGB;
+
+                    return hasAlpha ? DXGI_FORMAT_BC3_UNORM_SRGB : DXGI_FORMAT_BC1_UNORM_SRGB;
                 case TextureKind::NormalMap: return DXGI_FORMAT_BC5_UNORM;
                 default:                     return DXGI_FORMAT_BC1_UNORM;
             }
@@ -98,9 +142,18 @@ namespace atmos
             if (metadata.width % 4 == 0 && metadata.height % 4 == 0)
             {
                 const bool hasAlpha = !mipChain.IsAlphaAllOpaque();
-                Check(Compress(mipChain.GetImages(), mipChain.GetImageCount(), metadata, GetCompressedFormat(kind, hasAlpha),
-                               TEX_COMPRESS_DEFAULT, TEX_THRESHOLD_DEFAULT, compressed),
-                      "Failed to compress image", source);
+                const DXGI_FORMAT format = GetCompressedFormat(kind, hasAlpha);
+
+                if (format == DXGI_FORMAT_BC7_UNORM_SRGB)
+                {
+                    Check(GpuCompressor::Get().Compress(mipChain, format, compressed), "Failed to compress image", source);
+                }
+                else
+                {
+                    Check(Compress(mipChain.GetImages(), mipChain.GetImageCount(), metadata, format, TEX_COMPRESS_DEFAULT,
+                                   TEX_THRESHOLD_DEFAULT, compressed),
+                          "Failed to compress image", source);
+                }
                 result = &compressed;
             }
 

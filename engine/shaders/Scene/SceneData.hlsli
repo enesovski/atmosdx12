@@ -23,6 +23,7 @@ struct DrawData
 {
     float4x4 world;
     float4x4 normalMatrix;
+    float4x4 previousWorld;  // previous frame's world, for motion vectors
     uint materialIndex;
     uint3 padding;
 };
@@ -94,10 +95,11 @@ float4 TransformToClip(float3 localPosition, float4x4 world)
     return clipPosition;
 }
 
+// The view's mip bias sharpens textures while TAA accumulates sub-pixel detail.
 float4 SampleMaterialTexture(uint textureIndex, float2 uv)
 {
     Texture2D<float4> texture = ResourceDescriptorHeap[textureIndex];
-    return texture.Sample(AnisotropicWrap, uv);
+    return texture.SampleBias(AnisotropicWrap, uv, View.textureMipBias);
 }
 
 #endif

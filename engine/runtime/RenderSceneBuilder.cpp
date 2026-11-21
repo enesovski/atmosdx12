@@ -40,7 +40,6 @@ namespace atmos
         out.sky.sunAzimuthDegrees = scene.environment.sunAzimuthDegrees;
         out.sky.sunElevationDegrees = scene.environment.sunElevationDegrees;
         out.sky.sunIntensity = scene.environment.sunIntensity;
-        out.postProcess.exposure = scene.environment.exposure;
         out.settings = scene.renderSettings;
         out.meshInstances.clear();
         out.lights.clear();

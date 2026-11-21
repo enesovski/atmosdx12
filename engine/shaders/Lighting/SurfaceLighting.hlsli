@@ -19,7 +19,7 @@ float3 EvaluateBRDF(Surface surface, float3 lightDirection)
 
     float alpha = surface.roughness * surface.roughness;
     float3 F = F_Schlick(surface.f0, VoH);
-    float3 specular = D_GGX(NoH, alpha) * V_SmithGGXCorrelated(NoV, NoL, alpha) * F;
+    float3 specular = D_GGX(NoH, alpha) * V_SmithGGXCorrelated(NoV, NoL, alpha) * F * surface.energyCompensation;
     float3 diffuse = surface.diffuseColor * Fd_Lambert() * (1.0 - F);
 
     return (diffuse + specular) * NoL;

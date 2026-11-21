@@ -116,7 +116,7 @@ namespace atmos::editor
         if (ImGui::Selectable(label.c_str(), selection.IsEnvironmentSelected(), ImGuiSelectableFlags_SpanAllColumns))
             selection.SelectEnvironment();
 
-        widgets::Tooltip("Sun direction and intensity, sky lighting, exposure");
+        widgets::Tooltip("Sun direction and intensity");
         ImGui::Separator();
     }
 

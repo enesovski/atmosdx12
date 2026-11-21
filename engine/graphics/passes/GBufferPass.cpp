@@ -18,7 +18,7 @@ namespace atmos
                 .vertexShader = vertexShader.Get(),
                 .pixelShader = pixelShader.Get(),
                 .renderTargetFormats = { GBufferPass::FormatA, GBufferPass::FormatB, GBufferPass::FormatC,
-                                         GraphicsConfig::HdrColorFormat },
+                                         GraphicsConfig::HdrColorFormat, GBufferPass::VelocityFormat },
                 .depthFormat = GraphicsConfig::DepthFormat,
                 .cullMode = cullMode,
                 .depthMode = DepthMode::ReadOnly,
@@ -45,6 +45,8 @@ namespace atmos
             createTarget(FormatA, L"GBuffer A"),
             createTarget(FormatB, L"GBuffer B"),
             createTarget(FormatC, L"GBuffer C"),
+            graph.CreateTexture({ .width = width, .height = height, .format = VelocityFormat,
+                                  .clearColor = { 0.0f, 0.0f, 0.0f, 0.0f }, .debugName = L"Velocity" }),
         };
 
         graph.AddPass(L"GBuffer",
@@ -54,6 +56,7 @@ namespace atmos
                 builder.WriteColor(targets.b, LoadOp::DontCare);
                 builder.WriteColor(targets.c, LoadOp::DontCare);
                 builder.WriteColor(sceneColor, LoadOp::Clear);
+                builder.WriteColor(targets.velocity, LoadOp::Clear);
             },
             [this, &scene, &drawList, viewBufferIndex](RGContext& context) {
                 CommandContext& commands = context.commands;

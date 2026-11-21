@@ -87,6 +87,11 @@ namespace atmos
         void DrawFullscreenTriangle() { Draw(3); }
         void Dispatch(uint32_t groupCountX, uint32_t groupCountY = 1, uint32_t groupCountZ = 1);
 
+        // Copies; the caller (the render graph) has put the textures in COPY_SOURCE / COPY_DEST.
+        void CopyTexture(Texture& destination, Texture& source);
+        void CopyTextureToReadback(ID3D12Resource* readback, const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& footprint,
+                                   Texture& source);
+
         // PIX/RenderDoc markers. Prefer ScopedGpuEvent.
         void BeginEvent(const wchar_t* name);
         void EndEvent();

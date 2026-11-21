@@ -82,7 +82,7 @@ namespace atmos
         uint32_t debugView;
         uint32_t shadowFilter;
         float reflectionIntensity;
-        float padding;
+        uint32_t multiScatterEnabled;
     };
 
     static_assert(sizeof(LightingConstants) == 176);

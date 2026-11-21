@@ -20,7 +20,7 @@ hold.
 | 2 | Scene, assets, and materials | ✅ done ([decisions](docs/phase-2-plan.md)) |
 | 3 | Lighting and shadows (deferred + clustered) | ✅ done ([plan and decisions](docs/phase-3-plan.md)) |
 | 4 | Editor UI: docking, hierarchy, inspector, render settings, view modes | ✅ done ([plan and decisions](docs/phase-4-plan.md)) |
-| 5 | Image quality foundation: motion vectors, TAA, HDR post, material quality | |
+| 5 | Image quality foundation: motion vectors, TAA, HDR post, material quality | ✅ done ([decisions](docs/phase-5-plan.md)) |
 | 6 | Screen-space lighting: GTAO, SSR, reflection probes, contact shadows | |
 | 7 | Ray tracing: RT shadows, AO, reflections, reference path tracer | |
 | 8 | Global illumination: DDGI probes, SSGI fallback | |
@@ -202,7 +202,7 @@ Planned in detail, with layouts, settings and the style guide: [docs/phase-4-pla
 tuned in panels), the layout survives restarts, and every render setting and view mode from Phase 3 is reachable
 from the UI.
 
-## Phase 5: image quality foundation
+## Phase 5: image quality foundation ✅ done
 
 Temporal data and a proper HDR pipeline. Every later effect (SSR, ray-traced effects, GI) needs motion vectors,
 history buffers and a denoise/accumulate step, and needs a believable final image to be judged by.

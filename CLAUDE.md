@@ -8,8 +8,8 @@ AtmosDX12 is a C++20 / Direct3D 12 / HLSL (SM 6.6) render engine in development,
 Unreal's rendering layer. `engine/` builds the `AtmosEngine` static library, `editor/` builds the `AtmosEditor`
 library (a docked ImGui editor like Unity's or Unreal's), and `app/` builds the `AtmosDX12` executable that runs it.
 
-**ROADMAP.md is the plan of record.** Phases 0-4 are done; Phase 5 (image quality: motion vectors, TAA, HDR
-post) is next. The focus is rendering quality on static scenes (Sponza): reflections, GI and ray
+**ROADMAP.md is the plan of record.** Phases 0-5 are done; Phase 6 (screen-space lighting: GTAO, SSR,
+reflection probes) is next. The focus is rendering quality on static scenes (Sponza): reflections, GI and ray
 tracing. Animation, particles and terrain are out of scope. Each phase's
 decisions are recorded in `docs/phase-N-plan.md`. Follow
 the roadmap's order and its "done when" criteria, and say so when a task conflicts with it. ARCHITECTURE.md
@@ -44,15 +44,19 @@ cmake --build build --config Debug
   messages; debug-layer output is forwarded to the log every frame.
 - **New `.cpp`/`.h` files** go into the explicit list in `engine/CMakeLists.txt` or `editor/CMakeLists.txt` (no
   glob). Shaders in `engine/shaders/` are picked up automatically.
-- **Third-party code** comes through CMake `FetchContent`, pinned to a tag or commit: cgltf, nlohmann/json and
-  DirectXTex in `engine/ThirdParty.cmake`; Dear ImGui (docking tag) and ImGuizmo in `editor/ThirdParty.cmake`. The first configure needs network access. DirectXTex is built with `/O2`
-  even in Debug, because BC compression is unusably slow otherwise.
+- **Third-party code** comes through CMake `FetchContent`, pinned to a tag or commit: cgltf, nlohmann/json,
+  DirectXTex and MikkTSpace in `engine/ThirdParty.cmake`; Dear ImGui (docking tag) and ImGuizmo in
+  `editor/ThirdParty.cmake`. The first configure needs network access. DirectXTex is built with `/O2` even in
+  Debug, because BC compression is unusably slow otherwise; its BC7 DirectCompute shaders are compiled with the
+  SDK's `fxc` from `engine/ThirdParty.cmake` (not its `CompileShaders.cmd`).
 - **Shader layout:** `Common.hlsli` (view constants, samplers), `Scene/` (draw and material loading, GBuffer
   encoding), `Lighting/` (BRDF, clusters, shadows, IBL, and `SurfaceLighting.hlsli`, the one lighting function
-  shared by deferred and transparent), `Sky/`, and `Passes/` (one entry-point file per pass).
+  shared by deferred and transparent), `PostProcess/` (display transforms and grading), `Sky/`, and `Passes/`
+  (one entry-point file per pass).
 - **Shaders:** `AtmosDX12RuntimeFiles` copies `engine/shaders/` and the SDK's `dxcompiler.dll`/`dxil.dll` next to the
-  exe on every build. Shaders compile at startup, so HLSL errors are startup exceptions. After editing a shader,
-  rebuild (to copy it) and restart.
+  exe on every build. Shaders compile at startup, so HLSL errors are startup exceptions. The editor compiles from
+  `engine/shaders/` directly and **hot-reloads** on save (or Ctrl+Shift+R); a compile error is logged and the
+  previous shaders keep running. Without the editor, rebuild (to copy) and restart.
 - **Assets:** `assets/` is git-ignored; Sponza is expected at
   `assets/glTF-Sample-Assets/Models/Sponza/glTF/Sponza.gltf`. Scenes live in `scenes/` (tracked).
 - **Asset cache:** the first load cooks models (`.amodel`) and textures (`.dds`) into `<exe dir>/AssetCache/`.
@@ -69,7 +73,8 @@ app/ → editor/ (EditorApp, panels, ImGui) → runtime/ (AssetManager, RenderSc
 - **Layering:**
   - `d3d12/` must not include `graphics/` code above it.
   - `rendergraph/` must not know specific passes.
-  - `assets/` must not touch the GPU, and must stay thread-safe, because it runs on workers.
+  - `assets/` must not touch the renderer's GPU device, and must stay thread-safe, because it runs on workers.
+    The one exception is the texture cooker's own D3D11 device for BC7 compression, used under a mutex.
   - `scene/` stores asset handles, never GPU types.
   - Only `runtime/` combines scene + assets + graphics.
   - **The engine never includes ImGui**; only `editor/` does. The renderer sees the editor UI as an
@@ -140,10 +145,15 @@ constants. Mesh vertices are pulled from `ByteAddressBuffer`s; there are no inpu
   `GltfLoader.cpp`).
 - **Depth:** reverse-Z infinite projection, near = 1, far = 0. Use `GREATER_EQUAL` (`EQUAL` after the prepass) and
   clear to 0.
+- **TAA jitter:** `View.viewProjection` (and view 0 in the view buffer) is jittered and matches the depth buffer;
+  use `View.unjitteredViewProjection`/`previousViewProjection` for motion, and the unjittered camera view (the last
+  view) for anything that must not shimmer (editor overlays). The scene renders at the screen percentage of the
+  output; post passes after TAA run at the output size.
 - **Matrices:** row-major with row vectors on CPU and GPU (DXC `-Zpr`, `mul(v, M)`).
-- **Mirrored types:** `ShaderInterop.h`/`Common.hlsli` + `Scene/ViewData.hlsli`, `GpuScene.h` +
-  `Material.h`/`Scene/SceneData.hlsli`, `lighting/LightingTypes.h`/`Lighting/LightingCommon.hlsli`,
-  `RenderSettings.h`'s `DebugView`, and `MeshData.h`'s `VertexAttributes` are mirrored types. Change both sides together, and bump the model
+- **Mirrored types:** `ShaderInterop.h` (`ViewConstants`, `ViewFlags`, `ViewData`)/`Common.hlsli` +
+  `Scene/ViewData.hlsli`, `GpuScene.h` (`DrawData` with `previousWorld`) + `Material.h`/`Scene/SceneData.hlsli`,
+  `lighting/LightingTypes.h`/`Lighting/LightingCommon.hlsli`, `RenderSettings.h`'s `DebugView`, `ShadowFilter` and
+  `Tonemapper`, each post pass's root constants, and `MeshData.h`'s `VertexAttributes` are mirrored types. Change both sides together, and bump the model
   `FormatVersion` when the vertex layout changes.
 - **Errors:** `ThrowIfFailed(hr, "what")` throws `DxException` with the HRESULT and call site. `ATMOS_ASSERT` is for
   programmer errors. Logging uses `log::Info/Warning/Error` with `std::format` syntax.

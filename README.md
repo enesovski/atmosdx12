@@ -16,7 +16,9 @@ graph:
 - clustered light culling and deferred GGX lighting in compute
 - image-based lighting captured from the sky
 - a sorted forward pass for transparents
-- HDR tonemapping, then editor overlays (wireframe, selection outline)
+- temporal anti-aliasing with upsampling (screen percentage), from per-object motion vectors
+- histogram auto exposure, physically based bloom, AgX/ACES tonemapping with white balance and grading
+- editor overlays on top (wireframe, selection outline)
 
 Underneath are:
 
@@ -25,8 +27,7 @@ Underneath are:
 - copy-queue streaming
 - tracked resource states and deferred resource release
 
-Next come temporal anti-aliasing and HDR post-processing, screen-space and ray-traced reflections and AO, global
-illumination, and a physically based atmosphere. See [ROADMAP.md](ROADMAP.md).
+Next come screen-space and ray-traced reflections and AO, global illumination, and a physically based atmosphere. See [ROADMAP.md](ROADMAP.md).
 
 ## Requirements
 
@@ -92,6 +93,8 @@ between runs:
 | Ctrl+Z / Ctrl+Y | Undo / redo |
 | Ctrl+D / Delete / F2 | Duplicate / delete / rename |
 | Ctrl+N / Ctrl+O / Ctrl+S | New / open / save scene (F5 also saves; the current view becomes the start camera) |
+| F12 | Screenshot to `Saved/Screenshots/` (without editor overlays) |
+| Ctrl+Shift+R | Reload shaders (also automatic when a file in `engine/shaders/` is saved) |
 | F11 or F1 | Fullscreen viewport |
 
 From Blender, export with **File → Export → glTF 2.0**, then add the file to a scene's `entities` or open it with

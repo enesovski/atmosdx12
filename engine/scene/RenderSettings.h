@@ -16,6 +16,8 @@ namespace atmos
         AmbientOcclusion,
         ShadowCascades,
         LightComplexity,
+        MotionVectors,
+        Exposure,      // luminance heat map after exposure, in stops around middle grey
         Count,
     };
 
@@ -26,24 +28,75 @@ namespace atmos
         Pcf3x3,
     };
 
+    enum class AntiAliasing : uint32_t
+    {
+        None,
+        Temporal,  // TAA; also upsamples when the screen percentage is below 100
+    };
+
+    enum class ExposureMode : uint32_t
+    {
+        Manual,  // 2^compensation
+        Auto,    // histogram auto exposure toward middle grey, plus compensation
+    };
+
+    // Mirrors the Tonemapper values in shaders/PostProcess/ColorGrading.hlsli.
+    enum class Tonemapper : uint32_t
+    {
+        AgX,        // Blender's base look: soft and hue-stable, low contrast
+        AgXPunchy,  // AgX with Blender's Punchy look: more contrast and saturation
+        Aces,       // the classic filmic curve
+    };
+
     // Renderer quality switches, saved with the scene (Unity's Lighting settings / an Unreal
     // post-process volume). Plain data, so the scene stays graphics-free.
     struct RenderSettings
     {
-        DebugView debugView = DebugView::Lit;  // viewport state, not saved
+        // Viewport state, not saved.
+        DebugView debugView = DebugView::Lit;
+        float screenPercentage = 100.0f;    // internal resolution; TAA upsamples to the output size
 
+        // Anti-aliasing
+        AntiAliasing antiAliasing = AntiAliasing::Temporal;
+
+        // Sun shadows
         bool sunShadows = true;
-        float shadowDistance = 60.0f;      // meters covered by the cascades
-        float cascadeSplitLambda = 0.75f;  // 0 linear, 1 logarithmic
+        float shadowDistance = 60.0f;       // meters covered by the cascades
+        float cascadeSplitLambda = 0.75f;   // 0 linear, 1 logarithmic
         uint32_t cascadeResolution = 2048;
         ShadowFilter shadowFilter = ShadowFilter::Pcf3x3;
-        float shadowNormalOffset = 1.5f;   // in shadow-map texels
+        float shadowNormalOffset = 1.5f;    // in shadow-map texels
 
+        // Local light shadows
         bool localShadows = true;
-        uint32_t maxShadowedLights = 8;    // nearest to the camera win atlas tiles
+        uint32_t maxShadowedLights = 8;     // nearest to the camera win atlas tiles
 
+        // Sky lighting
         bool imageBasedLighting = true;
-        float ambientIntensity = 1.0f;     // sky diffuse
-        float reflectionIntensity = 1.0f;  // sky specular
+        float ambientIntensity = 1.0f;      // sky diffuse
+        float reflectionIntensity = 1.0f;   // sky specular
+
+        // Material quality
+        bool specularAntiAliasing = true;   // roughness from normal variance (Tokuyoshi & Kaplanyan)
+        bool multiScatterSpecular = true;   // GGX energy compensation (Fdez-Agüera / Filament)
+
+        // Exposure
+        ExposureMode exposureMode = ExposureMode::Auto;
+        float exposureCompensation = 0.0f;  // stops
+        float autoExposureMinEV = -6.0f;    // log2 of the darkest/brightest average luminance adapted to
+        float autoExposureMaxEV = 6.0f;
+        float exposureSpeedUp = 3.0f;       // adaptation rate toward brighter / darker scenes
+        float exposureSpeedDown = 1.5f;
+
+        // Bloom
+        bool bloom = true;
+        float bloomIntensity = 0.15f;       // share of the blurred image mixed in
+
+        // Tonemapping and color grading
+        Tonemapper tonemapper = Tonemapper::AgXPunchy;
+        float whiteBalanceKelvin = 6500.0f; // the light color that renders as white
+        float whiteBalanceTint = 0.0f;      // green (-) to magenta (+)
+        float saturation = 1.0f;
+        float contrast = 1.0f;
     };
 }

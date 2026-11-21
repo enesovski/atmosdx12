@@ -24,12 +24,38 @@
 #include <ImGuizmo.h>
 
 #include <algorithm>
+#include <chrono>
+#include <format>
 
 namespace atmos::editor
 {
     namespace
     {
         const WindowDesc MainWindow{ L"AtmosDX12 Editor", 1600, 900 };
+        constexpr float ShaderWatchInterval = 0.5f;  // seconds between shader-folder scans
+
+        // The newest modification time of any file under `folder`.
+        std::filesystem::file_time_type GetNewestWriteTime(const std::filesystem::path& folder)
+        {
+            std::filesystem::file_time_type newest{};
+            std::error_code error;
+
+            for (const auto& entry : std::filesystem::recursive_directory_iterator(folder, error))
+            {
+                if (entry.is_regular_file(error))
+                    newest = std::max(newest, entry.last_write_time(error));
+            }
+
+            return newest;
+        }
+
+        // The repository's shader sources, so edits apply without a rebuild; empty (the copy next to
+        // the executable) when the project has no engine folder.
+        std::filesystem::path FindShaderSources(const ProjectPaths& paths)
+        {
+            const std::filesystem::path sources = paths.root / "engine" / "shaders";
+            return std::filesystem::exists(sources / "Common.hlsli") ? sources : std::filesystem::path();
+        }
         constexpr const char* UnsavedPrompt = "Unsaved Changes";
         constexpr float FullscreenHintDuration = 3.0f;
     }
@@ -37,7 +63,8 @@ namespace atmos::editor
     EditorApp::EditorApp(HINSTANCE instance, const EditorOptions& options)
         : paths_(ProjectPaths::Find()),
           window_(instance, MainWindow, input_),
-          renderer_(std::make_unique<Renderer>(window_.GetHandle(), MainWindow.width, MainWindow.height, options.device)),
+          renderer_(std::make_unique<Renderer>(window_.GetHandle(), MainWindow.width, MainWindow.height, options.device,
+                                               FindShaderSources(paths_))),
           viewportPanel_(renderer_->GetDevice())
     {
         prefs_.Load(paths_.prefsFile);
@@ -152,6 +179,7 @@ namespace atmos::editor
         context_->history.Push(deltaSeconds * 1000.0f, renderer_->GetFrameStats().gpuMilliseconds);
         UpdateWindowTitle();
         Autosave(deltaSeconds);
+        WatchShaders(deltaSeconds);
     }
 
     void EditorApp::UpdateAppearance()
@@ -198,6 +226,15 @@ namespace atmos::editor
 
         auto pressed = [](ImGuiKey key) { return ImGui::IsKeyPressed(key, false); };
         EditorRequests& requests = context_->requests;
+
+        if (io.KeyCtrl && io.KeyShift && pressed(ImGuiKey_R))
+        {
+            requests.reloadShaders = true;
+            return;
+        }
+
+        if (pressed(ImGuiKey_F12))
+            requests.screenshot = true;
 
         if (io.KeyCtrl)
         {
@@ -416,6 +453,12 @@ namespace atmos::editor
             fullscreenHintSeconds_ = context_->fullscreenViewport ? FullscreenHintDuration : 0.0f;
         }
 
+        if (requests.screenshot)
+            TakeScreenshot();
+
+        if (requests.reloadShaders)
+            renderer_->ReloadShaders();
+
         if (requests.exit)
             RequestAction(PendingAction::Exit);
     }
@@ -427,6 +470,7 @@ namespace atmos::editor
 
         const ViewportSettings& viewport = context_->viewport;
         renderScene_.settings.debugView = viewport.viewMode;
+        renderScene_.settings.screenPercentage = viewport.screenPercentage;
         renderScene_.overlays.wireframe = viewport.wireframe;
         renderScene_.overlays.selectedEntities.clear();
 
@@ -595,6 +639,32 @@ namespace atmos::editor
         {
             log::Warning("Autosave failed: {}", e.what());
         }
+    }
+
+    void EditorApp::WatchShaders(float deltaSeconds)
+    {
+        shaderWatchSeconds_ += deltaSeconds;
+
+        if (!prefs_.autoReloadShaders || shaderWatchSeconds_ < ShaderWatchInterval)
+            return;
+
+        shaderWatchSeconds_ = 0.0f;
+        const std::filesystem::file_time_type newest = GetNewestWriteTime(renderer_->GetShaderDirectory());
+
+        // The first scan only records the state.
+        if (shaderWriteTime_ != std::filesystem::file_time_type{} && newest > shaderWriteTime_)
+            renderer_->ReloadShaders();
+
+        shaderWriteTime_ = newest;
+    }
+
+    // Saved/Screenshots/<scene>_<date>_<time>.png, of the next frame's image without editor overlays.
+    void EditorApp::TakeScreenshot()
+    {
+        const auto now = std::chrono::zoned_time(std::chrono::current_zone(), std::chrono::system_clock::now());
+        const std::string name = std::format("{}_{:%Y%m%d_%H%M%S}.png", document_->GetDisplayName(),
+                                             std::chrono::floor<std::chrono::seconds>(now.get_local_time()));
+        renderer_->RequestScreenshot(paths_.root / "Saved" / "Screenshots" / ToWide(name));
     }
 
     std::filesystem::path EditorApp::FindStartupScene(const EditorOptions& options) const

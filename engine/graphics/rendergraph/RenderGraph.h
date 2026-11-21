@@ -86,6 +86,8 @@ namespace atmos
         RGTexture ReadWriteTexture(RGTexture texture, uint32_t mip = All);
         RGBuffer ReadBuffer(RGBuffer buffer);
         RGBuffer ReadWriteBuffer(RGBuffer buffer);
+        RGTexture CopySource(RGTexture texture);
+        RGTexture CopyDestination(RGTexture texture);  // the whole texture is overwritten
         void SetSideEffects();
 
     private:
@@ -144,6 +146,8 @@ namespace atmos
             DepthWrite,
             DepthRead,
             ReadWrite,
+            CopySource,
+            CopyDestination,
         };
 
         struct PassAccess

@@ -48,6 +48,9 @@ namespace atmos
         bool HasLocalShadows() const { return localShadowCount_ > 0; }
         uint32_t GetCascadeResolution() const { return cascadeResolution_; }
 
+        // Appends a camera view after the shadow views (e.g. the unjittered camera); returns its index.
+        uint32_t AddCameraView(const DirectX::XMFLOAT4X4& viewProjection, const DirectX::XMFLOAT3& position);
+
         // Sun, cascade and grid parameters. Bindless indices are filled in by the caller.
         LightingConstants BuildConstants(const RenderScene& scene, uint32_t width, uint32_t height) const;
 

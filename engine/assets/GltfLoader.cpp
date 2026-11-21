@@ -3,6 +3,7 @@
 #include "core/StringUtils.h"
 
 #include <cgltf.h>
+#include <mikktspace.h>
 
 #include <cmath>
 #include <format>
@@ -88,55 +89,56 @@ namespace atmos
             return result;
         }
 
-        // Per-triangle UV-gradient tangents (Lengyel), accumulated per vertex. Used only when
-        // the file has none; MikkTSpace would match authoring tools exactly.
-        void GenerateTangents(MeshData& mesh, size_t firstVertex, size_t firstIndex)
+        // MikkTSpace tangents (what Blender, Substance and Unreal bake normal maps against), for
+        // primitives that ship without them. Shared vertices keep the last face's result, which agrees
+        // whenever the file already splits vertices at UV and normal seams.
+        struct TangentContext
         {
-            const size_t vertexCount = mesh.positions.size() - firstVertex;
-            std::vector<XMFLOAT3> tangents(vertexCount, { 0, 0, 0 });
-            std::vector<XMFLOAT3> bitangents(vertexCount, { 0, 0, 0 });
+            MeshData* mesh;
+            size_t firstIndex;
+            int faceCount;
+        };
 
-            for (size_t i = firstIndex; i + 2 < mesh.indices.size(); i += 3)
-            {
-                const uint32_t v[3] = { mesh.indices[i], mesh.indices[i + 1], mesh.indices[i + 2] };
-                const XMVECTOR p0 = XMLoadFloat3(&mesh.positions[v[0]]);
-                const XMVECTOR e1 = XMLoadFloat3(&mesh.positions[v[1]]) - p0;
-                const XMVECTOR e2 = XMLoadFloat3(&mesh.positions[v[2]]) - p0;
-                const XMFLOAT2 uv0 = mesh.attributes[v[0]].uv;
-                const float du1 = mesh.attributes[v[1]].uv.x - uv0.x, dv1 = mesh.attributes[v[1]].uv.y - uv0.y;
-                const float du2 = mesh.attributes[v[2]].uv.x - uv0.x, dv2 = mesh.attributes[v[2]].uv.y - uv0.y;
-                const float determinant = du1 * dv2 - du2 * dv1;
+        uint32_t GetCornerVertex(const SMikkTSpaceContext* context, int face, int corner)
+        {
+            const auto* data = static_cast<const TangentContext*>(context->m_pUserData);
+            return data->mesh->indices[data->firstIndex + static_cast<size_t>(face) * 3 + corner];
+        }
 
-                if (std::abs(determinant) < 1e-12f)
-                    continue;
+        void GenerateTangents(MeshData& mesh, size_t firstIndex)
+        {
+            SMikkTSpaceInterface callbacks{};
+            callbacks.m_getNumFaces = [](const SMikkTSpaceContext* context) {
+                return static_cast<const TangentContext*>(context->m_pUserData)->faceCount;
+            };
+            callbacks.m_getNumVerticesOfFace = [](const SMikkTSpaceContext*, int) { return 3; };
+            callbacks.m_getPosition = [](const SMikkTSpaceContext* context, float out[], int face, int corner) {
+                const auto* data = static_cast<const TangentContext*>(context->m_pUserData);
+                const XMFLOAT3& p = data->mesh->positions[GetCornerVertex(context, face, corner)];
+                out[0] = p.x; out[1] = p.y; out[2] = p.z;
+            };
+            callbacks.m_getNormal = [](const SMikkTSpaceContext* context, float out[], int face, int corner) {
+                const auto* data = static_cast<const TangentContext*>(context->m_pUserData);
+                const XMFLOAT3& n = data->mesh->attributes[GetCornerVertex(context, face, corner)].normal;
+                out[0] = n.x; out[1] = n.y; out[2] = n.z;
+            };
+            callbacks.m_getTexCoord = [](const SMikkTSpaceContext* context, float out[], int face, int corner) {
+                const auto* data = static_cast<const TangentContext*>(context->m_pUserData);
+                const XMFLOAT2& uv = data->mesh->attributes[GetCornerVertex(context, face, corner)].uv;
+                out[0] = uv.x; out[1] = uv.y;
+            };
+            callbacks.m_setTSpaceBasic = [](const SMikkTSpaceContext* context, const float tangent[], float sign, int face,
+                                            int corner) {
+                auto* data = static_cast<TangentContext*>(context->m_pUserData);
+                data->mesh->attributes[GetCornerVertex(context, face, corner)].tangent =
+                    { tangent[0], tangent[1], tangent[2], sign };
+            };
 
-                const float r = 1.0f / determinant;
-                const XMVECTOR tangent = (e1 * dv2 - e2 * dv1) * r;
-                const XMVECTOR bitangent = (e2 * du1 - e1 * du2) * r;
+            TangentContext data{ &mesh, firstIndex, static_cast<int>((mesh.indices.size() - firstIndex) / 3) };
+            SMikkTSpaceContext context{ &callbacks, &data };
 
-                for (uint32_t vertex : v)
-                {
-                    XMFLOAT3& t = tangents[vertex - firstVertex];
-                    XMFLOAT3& b = bitangents[vertex - firstVertex];
-                    XMStoreFloat3(&t, XMLoadFloat3(&t) + tangent);
-                    XMStoreFloat3(&b, XMLoadFloat3(&b) + bitangent);
-                }
-            }
-
-            for (size_t i = 0; i < vertexCount; ++i)
-            {
-                VertexAttributes& attributes = mesh.attributes[firstVertex + i];
-                const XMVECTOR n = XMLoadFloat3(&attributes.normal);
-                XMVECTOR t = XMLoadFloat3(&tangents[i]);
-                t = XMVector3Normalize(t - n * XMVector3Dot(n, t));  // Gram-Schmidt
-
-                if (XMVector3Equal(t, XMVectorZero()) || XMVector3IsNaN(t))
-                    t = XMVector3Orthogonal(n);
-
-                const float sign = XMVectorGetX(XMVector3Dot(XMVector3Cross(n, t), XMLoadFloat3(&bitangents[i]))) < 0.0f
-                                       ? -1.0f : 1.0f;
-                XMStoreFloat4(&attributes.tangent, XMVectorSetW(t, sign));
-            }
+            if (!genTangSpaceDefault(&context))
+                log::Warning("MikkTSpace failed; a primitive keeps default tangents");
         }
 
         // Appends one triangle primitive as a submesh, converted to engine space.
@@ -210,7 +212,7 @@ namespace atmos
                 std::swap(mesh.indices[i + 1], mesh.indices[i + 2]);
 
             if (!tangents)
-                GenerateTangents(mesh, baseVertex, submesh.indexOffset);
+                GenerateTangents(mesh, submesh.indexOffset);
 
             mesh.submeshes.push_back(submesh);
         }

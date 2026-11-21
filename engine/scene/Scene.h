@@ -71,7 +71,6 @@ namespace atmos
         float sunAzimuthDegrees = 30.0f;
         float sunElevationDegrees = 26.1f;
         float sunIntensity = 8.0f;  // illuminance; local lights use the same scale
-        float exposure = 1.0f;
     };
 
     // A point of view; the start camera and the bookmarks are saved with the scene.

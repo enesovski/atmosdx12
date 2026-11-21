@@ -1,8 +1,8 @@
 #ifndef ATMOS_VIEW_DATA_HLSLI
 #define ATMOS_VIEW_DATA_HLSLI
 
-// Mirrors ViewData in graphics/ShaderInterop.h. View 0 is the camera, then shadow cascades,
-// then shadow-atlas tiles.
+// Mirrors ViewData in graphics/ShaderInterop.h. View 0 is the (jittered) camera, then shadow
+// cascades, then shadow-atlas tiles, then the unjittered camera (editor overlays).
 struct ViewData
 {
     float4x4 viewProjection;

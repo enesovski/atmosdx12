@@ -429,7 +429,7 @@ namespace atmos::editor
             ImGui::Text("%s  Sky & Sun", Icon::Sun.utf8);
         }
 
-        widgets::TextDim("Sun light, sky lighting and exposure for the scene.");
+        widgets::TextDim("Sun direction and intensity; the sky and its lighting follow the sun.");
         ImGui::Spacing();
 
         bool changed = false;
@@ -447,12 +447,7 @@ namespace atmos::editor
                                   0.02f, "Illuminance at noon; lights use the same scale");
         }
 
-        if (widgets::SectionHeader("Camera Exposure", Icon::Exposure).open)
-        {
-            PropertyGrid grid("Exposure");
-            changed |= grid.Slider("Exposure", environment.exposure, defaults.exposure, 0.05f, 20.0f, "%.2f x", true,
-                                   "Linear scale applied before tonemapping");
-        }
+        widgets::TextDim("Exposure, bloom and grading are in Render Settings.");
 
         if (changed)
             context.document.MarkEdited("Edit Sky & Sun");

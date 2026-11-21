@@ -47,7 +47,7 @@ struct LightingConstants
     uint debugView;
     uint shadowFilter;
     float reflectionIntensity;
-    float padding;
+    uint multiScatterEnabled;
 };
 
 ConstantBuffer<LightingConstants> Lighting : register(b2);
@@ -80,6 +80,8 @@ static const uint DebugViewMetallic = 5;
 static const uint DebugViewAmbientOcclusion = 6;
 static const uint DebugViewShadowCascades = 7;
 static const uint DebugViewLightComplexity = 8;
+static const uint DebugViewMotionVectors = 9;
+static const uint DebugViewExposure = 10;
 
 // Mirrors ShadowFilter in scene/RenderSettings.h.
 static const uint ShadowFilterHard = 0;
@@ -95,7 +97,21 @@ struct Surface
     float3 f0;             // specular reflectance at normal incidence
     float roughness;
     float occlusion;
+    float3 energyCompensation;  // multiplies specular: the energy single-scattering GGX loses
 };
+
+// Multiple-scattering compensation (Fdez-Aguera 2019, as in Filament): the split-sum LUT gives the
+// single-scattering albedo E = A + B of a white specular lobe; the missing 1 - E is added back
+// scaled by f0, which matters most for rough metals.
+float3 GetEnergyCompensation(float3 f0, float NoV, float roughness)
+{
+    if (!Lighting.multiScatterEnabled)
+        return 1.0;
+
+    Texture2D<float2> brdfLut = ResourceDescriptorHeap[Lighting.brdfLutIndex];
+    float2 scaleBias = brdfLut.SampleLevel(LinearClamp, float2(NoV, roughness), 0);
+    return 1.0 + f0 * (1.0 / max(scaleBias.x + scaleBias.y, 1e-3) - 1.0);
+}
 
 Surface MakeSurface(float3 position, float3 normal, float3 baseColor, float metallic, float roughness, float occlusion)
 {
@@ -107,6 +123,7 @@ Surface MakeSurface(float3 position, float3 normal, float3 baseColor, float meta
     surface.f0 = lerp(0.04, baseColor, metallic);
     surface.roughness = max(roughness, 0.045);
     surface.occlusion = occlusion;
+    surface.energyCompensation = GetEnergyCompensation(surface.f0, saturate(dot(normal, surface.view)), surface.roughness);
     return surface;
 }
 

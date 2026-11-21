@@ -126,13 +126,16 @@ namespace atmos::editor
         focused_ = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
         imageMin_ = ImGui::GetCursorScreenPos();
         imageSize_ = ImGui::GetContentRegionAvail();
-        UpdateTarget(context, imageSize_);
+        UpdateTarget(imageSize_);
 
         const ImVec2 imageMax(imageMin_.x + imageSize_.x, imageMin_.y + imageSize_.y);
         ImDrawList* draw = ImGui::GetWindowDrawList();
 
         if (target_.IsValid())
             draw->AddImage(static_cast<ImTextureID>(target_.GetSrvGpuHandle().ptr), imageMin_, imageMax);
+
+        if (showComparison_ && comparisonCaptured_)
+            DrawComparison(imageMax);
 
         const ViewportProjection projection(context.camera, { imageMin_.x, imageMin_.y }, { imageSize_.x, imageSize_.y });
 
@@ -153,26 +156,34 @@ namespace atmos::editor
         HandleBookmarks(context);
     }
 
-    void ViewportPanel::UpdateTarget(EditorContext& context, ImVec2 size)
+    void ViewportPanel::UpdateTarget(ImVec2 size)
     {
         if (size.x < 1.0f || size.y < 1.0f)
             return;
 
-        const float scale = context.viewport.resolutionScale;
-        const auto width = static_cast<uint32_t>(std::max(1.0f, std::round(size.x * scale)));
-        const auto height = static_cast<uint32_t>(std::max(1.0f, std::round(size.y * scale)));
+        // Always the panel's size: the screen percentage lowers the internal resolution instead.
+        const auto width = static_cast<uint32_t>(std::max(1.0f, std::round(size.x)));
+        const auto height = static_cast<uint32_t>(std::max(1.0f, std::round(size.y)));
 
         if (target_.IsValid() && target_.GetWidth() == width && target_.GetHeight() == height)
             return;
 
-        // The old texture is released through the deferred-release queue once the GPU is done with it.
-        target_ = Texture(device_, {
+        // Old textures are released through the deferred-release queue once the GPU is done with them.
+        const TextureDesc desc{
             .width = width,
             .height = height,
             .format = GraphicsConfig::BackBufferFormat,
             .usage = TextureUsage::ShaderResource | TextureUsage::RenderTarget,
             .debugName = L"Viewport",
-        });
+        };
+
+        target_ = Texture(device_, desc);
+
+        TextureDesc comparisonDesc = desc;
+        comparisonDesc.usage = TextureUsage::ShaderResource;
+        comparisonDesc.debugName = L"Viewport Comparison";
+        comparison_ = Texture(device_, comparisonDesc);
+        comparisonCaptured_ = false;
     }
 
     void ViewportPanel::DrawToolbar(EditorContext& context)
@@ -197,23 +208,83 @@ namespace atmos::editor
         DrawCameraMenu(context);
 
         ImGui::SameLine();
-        const std::string scale = std::format("{:.0f}%", context.viewport.resolutionScale * 100.0f);
-        widgets::DropdownButton(scale.c_str(), Icon::Grid, "ResolutionMenu", "Resolution scale");
+        const std::string percentage = std::format("{:.0f}%", context.viewport.screenPercentage);
+        widgets::DropdownButton(percentage.c_str(), Icon::Grid, "ResolutionMenu",
+                                "Screen percentage: internal resolution, upsampled by TAA");
 
         if (ImGui::BeginPopup("ResolutionMenu"))
         {
-            for (const float option : { 0.5f, 0.67f, 0.75f, 1.0f })
-            {
-                const std::string label = std::format("{:.0f}%", option * 100.0f);
+            ImGui::SeparatorText("Screen percentage");
 
-                if (ImGui::MenuItem(label.c_str(), nullptr, std::abs(context.viewport.resolutionScale - option) < 0.01f))
-                    context.viewport.resolutionScale = option;
+            for (const float option : { 50.0f, 67.0f, 75.0f, 100.0f })
+            {
+                const std::string label = std::format("{:.0f}%", option);
+
+                if (ImGui::MenuItem(label.c_str(), nullptr, std::abs(context.viewport.screenPercentage - option) < 0.5f))
+                    context.viewport.screenPercentage = option;
             }
 
             ImGui::EndPopup();
         }
 
+        ImGui::SameLine();
+        widgets::DropdownButton(showComparison_ ? "A | B" : "Compare", Icon::Copy, "CompareMenu",
+                                "Compare a captured frame with the live image");
+        DrawCompareMenu(context);
+
+        ImGui::SameLine();
+
+        if (widgets::IconButton("screenshot", Icon::Camera, "Save a screenshot (F12)"))
+            context.requests.screenshot = true;
+
         ImGui::PopStyleColor(2);
+    }
+
+    void ViewportPanel::DrawCompareMenu(EditorContext& context)
+    {
+        if (!ImGui::BeginPopup("CompareMenu"))
+            return;
+
+        if (ImGui::MenuItem("Capture A", nullptr, false, comparison_.IsValid()))
+        {
+            context.renderer.RequestCopy(comparison_);
+            comparisonCaptured_ = true;
+            showComparison_ = true;
+        }
+
+        ImGui::MenuItem("Show A | B split", nullptr, &showComparison_, comparisonCaptured_);
+        widgets::TextDim("A (left) stays as captured; drag the split line.");
+        ImGui::EndPopup();
+    }
+
+    void ViewportPanel::DrawComparison(ImVec2 imageMax)
+    {
+        const ThemeColors& colors = GetThemeColors();
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        const float splitX = imageMin_.x + imageSize_.x * splitFraction_;
+
+        draw->AddImage(static_cast<ImTextureID>(comparison_.GetSrvGpuHandle().ptr), imageMin_,
+                       ImVec2(splitX, imageMax.y), ImVec2(0.0f, 0.0f), ImVec2(splitFraction_, 1.0f));
+        draw->AddLine(ImVec2(splitX, imageMin_.y), ImVec2(splitX, imageMax.y), ToU32(colors.text), 2.0f);
+
+        ImFont* font = GetFont(FontRole::Bold);
+        const float labelY = imageMax.y - font->FontSize - ImGui::GetStyle().WindowPadding.y;
+        draw->AddText(font, font->FontSize, ImVec2(splitX - font->FontSize * 1.2f, labelY), ToU32(colors.text), "A");
+        draw->AddText(font, font->FontSize, ImVec2(splitX + font->FontSize * 0.5f, labelY), ToU32(colors.text), "B");
+
+        // The handle is an item, so dragging it neither selects nor moves the camera.
+        const float handleWidth = ImGui::GetFontSize();
+        const ImVec2 cursor = ImGui::GetCursorScreenPos();
+        ImGui::SetCursorScreenPos(ImVec2(splitX - handleWidth * 0.5f, imageMin_.y));
+        ImGui::InvisibleButton("##split", ImVec2(handleWidth, imageSize_.y));
+
+        if (ImGui::IsItemHovered() || ImGui::IsItemActive())
+            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+
+        if (ImGui::IsItemActive())
+            splitFraction_ = std::clamp((ImGui::GetMousePos().x - imageMin_.x) / imageSize_.x, 0.0f, 1.0f);
+
+        ImGui::SetCursorScreenPos(cursor);
     }
 
     void ViewportPanel::DrawViewModeMenu(EditorContext& context)

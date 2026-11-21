@@ -146,7 +146,7 @@ LoadCookedModel(path)                           create Mesh buffers and Material
   else ImportGltfModel, then write .amodel      request every material texture               fence -> Ready
 LoadCookedTexture(path, kind)                   create Texture (all mips), record upload
   cached .dds newer than source? read it
-  else WIC decode -> mips -> BC1/BC3/BC5 -> write .dds
+  else WIC decode -> mips -> BC7 (GPU) / BC1 / BC5 -> write .dds
 ```
 
 - **Handles.** `ModelHandle` is a typed index. `LoadModel` deduplicates by path, and textures are deduplicated by
@@ -156,7 +156,7 @@ LoadCookedTexture(path, kind)                   create Texture (all mips), recor
   are ready.
 - **Cache.** `<exe>/AssetCache/` holds files named `<name>_<hash(path, cooker version)>.amodel` or `.dds`. Bump
   `FormatVersion` (models) or `CookerVersion` (textures) after changing a cooker.
-- **Texture kinds.** Base color and emissive are sRGB BC1/BC3; metallic-roughness and occlusion are linear BC1;
+- **Texture kinds.** Base color and emissive are sRGB BC7 (BC1/BC3 without a D3D11 device); metallic-roughness and occlusion are linear BC1;
   normal maps are BC5.
 
 ## Frame lifecycle (`Renderer::Render`)
@@ -196,7 +196,11 @@ Light Clustering    compute     Cluster Light Counts / Indices (16x9x24 clusters
 Deferred Lighting   compute     reads depth, GBuffer, shadows, clusters, IBL; adds to Scene Color (UAV)
 Sky                 depth-read  Scene Color (load)
 Transparent         depth-read  Scene Color (alpha blend, forward, same lighting); culled when empty
-Tonemap             read        Scene Color -> Viewport or Back Buffer (passthrough for debug views)
+Temporal AA         compute     Scene Color + Depth + Velocity + history -> history (output size)
+Exposure Histogram  compute     256 log2-luminance bins          Exposure Adapt: persistent exposure buffer
+Bloom Down/Up 0-5   compute     half-size chain, additive upsamples
+Tonemap             read        TAA output, bloom, exposure -> Viewport or Back Buffer (passthrough for debug views)
+Capture Copy / Screenshot       optional, before editor overlays
 Wireframe           depth-read  Viewport (alpha-blended lines)                   editor overlay, when enabled
 Selection Mask      color       Selection Mask (R8, selected draws, no depth)    editor overlay, when selected
 Selection Outline   read        Selection Mask -> Viewport (edge detect)        editor overlay, when selected
@@ -270,6 +274,24 @@ graph.AddPass(L"Sky",
 - **Depth.** The prepass writes depth (masked buckets `clip` against base color alpha). The GBuffer tests `EQUAL`,
   read-only, with no alpha test. Both use one `precise` transform. Sky sits at z = 0 with `GREATER_EQUAL`, so it only
   covers cleared depth.
+
+## Temporal and post-processing (`graphics/postprocess/`, docs/phase-5-plan.md)
+
+- **Resolutions.** Everything up to the transparent pass renders at the *render* size (the output times
+  `screenPercentage`); TAA resolves to the *output* size, and the post chain and editor overlays run there.
+- **Jitter.** `SceneRenderer::Prepare` offsets the projection by a Halton(2, 3) sample each frame and fills
+  `ViewConstants` with the jittered matrices (they match depth), the unjittered and previous unjittered
+  view-projections, the jitter, and a texture mip bias. A camera cut (2 m or 30 degrees in a frame) resets the
+  history.
+- **Motion vectors.** `GpuScene` keeps each instance's previous world matrix (`DrawData::previousWorld`); the
+  GBuffer writes UV motion to `Velocity`. Sky pixels are reprojected from depth inside TAA.
+- **TemporalAA** owns two history textures; **AutoExposure** owns the exposure state buffer (the tonemapper reads
+  the multiplier from it, so exposure never round-trips through the CPU); **Bloom** is stateless; **TonemapPass**
+  applies bloom, exposure, white balance, grading and AgX/ACES.
+- **Hooks.** `SceneRenderer::AddPasses` takes a post-tonemap hook; the renderer uses it for screenshots and
+  A/B copies, so captures exclude editor overlays.
+- **Reload.** `Renderer::ReloadShaders` rebuilds the `SceneRenderer` (all PSOs); on a compile error the old one
+  stays.
 
 ## Lighting (`graphics/lighting/`, `shaders/Lighting/`)
 
@@ -362,7 +384,7 @@ There is one root signature for every pipeline (`BindlessRootSignature.h`):
 | Scene model | Plain entities + optional components | ECS (EnTT, DOTS, Bevy); actor/component graphs | Unreal actors, Unity GameObjects |
 | Scene -> renderer | Rebuild `RenderScene` every frame | Persistent proxies with dirty tracking | Unreal `FScene` proxies |
 | Asset pipeline | Cook on first use into a hashed cache | Explicit offline cook | Unreal cooking, Unity Library |
-| Texture compression | BC1/BC3 color, BC1 data, BC5 normals | BC7 (needs a GPU compressor), Basis/KTX2 | Unreal's default compression is BC1/BC3 + BC5 |
+| Texture compression | BC7 color (DirectCompute on a cooker-owned D3D11 device), BC1 data, BC5 normals | BC1/BC3 color; Basis/KTX2 | BC7 is Unreal's high-quality default for color |
 | Async loading | Thread pool (CPU) + copy queue (GPU), resources created on the main thread | Worker-thread resource creation; DirectStorage | Copy-queue streaming in Unreal and Unity |
 | Materials | Per-frame material table + index per draw | Per-draw CBV; persistent material buffer | Unity SRP Batcher, Unreal persistent material data |
 | Alpha modes | Pipeline buckets; alpha test only in the depth prepass | Dynamic branching; full PSO keys | Unreal/HDRP masked depth prepass |
@@ -380,12 +402,14 @@ There is one root signature for every pipeline (`BindlessRootSignature.h`):
 
 ## Known limits (intentional for now)
 
+- TAA is the only upscaler (no FSR/DLSS yet); grading is analytic (no LUT); hot reload rebuilds the whole scene
+  renderer, resetting TAA history, exposure and the sky capture.
+
 - Shadow maps are re-rendered every frame (no static caching); no contact shadows or soft penumbrae.
 - IBL comes from the analytic sky only: no reflection or irradiance probes, no specular occlusion.
 - Transparents are sorted per draw, not per triangle; one blend mode (alpha), no refraction.
 - At most 1,024 lights per frame and 128 per cluster; extra lights in a full cluster are dropped.
 - Textures embedded in `.glb` buffers or data URIs are not loaded yet; they fall back to white.
-- Texture compression is BC1/BC3/BC5 on the CPU; BC7 needs a GPU compressor.
 - The asset cache lives next to each executable, so Debug and Release cook separately. Stale cache files are not
   cleaned up.
 - No asset unloading or hot reload yet. Single-threaded command recording on one direct queue.

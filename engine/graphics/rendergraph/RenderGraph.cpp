@@ -76,6 +76,18 @@ namespace atmos
         return buffer;
     }
 
+    RGTexture RGBuilder::CopySource(RGTexture texture)
+    {
+        graph_.AddAccess(passIndex_, texture.index, RenderGraph::Access::CopySource, LoadOp::Load, All);
+        return texture;
+    }
+
+    RGTexture RGBuilder::CopyDestination(RGTexture texture)
+    {
+        graph_.AddAccess(passIndex_, texture.index, RenderGraph::Access::CopyDestination, LoadOp::DontCare, All);
+        return texture;
+    }
+
     void RGBuilder::SetSideEffects()
     {
         graph_.passes_[passIndex_].hasSideEffects = true;
@@ -122,12 +134,13 @@ namespace atmos
     bool RenderGraph::Writes(const PassAccess& access)
     {
         return access.access == Access::ColorWrite || access.access == Access::DepthWrite ||
-               access.access == Access::ReadWrite;
+               access.access == Access::ReadWrite || access.access == Access::CopyDestination;
     }
 
     bool RenderGraph::OverwritesWholeResource(const PassAccess& access)
     {
-        return (access.access == Access::ColorWrite || access.access == Access::DepthWrite) &&
+        return (access.access == Access::ColorWrite || access.access == Access::DepthWrite ||
+                access.access == Access::CopyDestination) &&
                access.loadOp != LoadOp::Load && access.subresource == RGBuilder::All;
     }
 
@@ -229,6 +242,8 @@ namespace atmos
                     case Access::DepthWrite:
                     case Access::DepthRead:  usage = usage | TextureUsage::DepthStencil; break;
                     case Access::ReadWrite:  usage = usage | TextureUsage::UnorderedAccess; break;
+                    case Access::CopySource:
+                    case Access::CopyDestination: break;
                 }
             }
         }
@@ -284,6 +299,8 @@ namespace atmos
                     state = D3D12_RESOURCE_STATE_DEPTH_READ;
                     depthTarget = resource.texture;
                     break;
+                case Access::CopySource:      state = D3D12_RESOURCE_STATE_COPY_SOURCE; break;
+                case Access::CopyDestination: state = D3D12_RESOURCE_STATE_COPY_DEST; break;
             }
 
             auto existing = std::ranges::find(requiredStates, access.resource, &RequiredState::resource);
@@ -381,7 +398,8 @@ namespace atmos
 
     std::vector<std::string> RenderGraph::DescribeAccesses(const Pass& pass) const
     {
-        static constexpr const char* AccessNames[] = { "read", "color", "depth-write", "depth-read", "uav" };
+        static constexpr const char* AccessNames[] = { "read", "color", "depth-write", "depth-read", "uav", "copy-src",
+                                                       "copy-dst" };
         static constexpr const char* LoadOpNames[] = { "load", "clear", "dont-care" };
 
         std::vector<std::string> accesses;

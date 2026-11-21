@@ -3,6 +3,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <stdexcept>
 
@@ -102,6 +104,27 @@ namespace atmos
             s.imageBasedLighting = node.value("imageBasedLighting", s.imageBasedLighting);
             s.ambientIntensity = node.value("ambientIntensity", s.ambientIntensity);
             s.reflectionIntensity = node.value("reflectionIntensity", s.reflectionIntensity);
+            s.antiAliasing = node.value("antiAliasing", std::string("taa")) == "none" ? AntiAliasing::None
+                                                                                      : AntiAliasing::Temporal;
+            s.specularAntiAliasing = node.value("specularAntiAliasing", s.specularAntiAliasing);
+            s.multiScatterSpecular = node.value("multiScatterSpecular", s.multiScatterSpecular);
+            s.exposureMode = node.value("exposureMode", std::string("auto")) == "manual" ? ExposureMode::Manual
+                                                                                         : ExposureMode::Auto;
+            s.exposureCompensation = node.value("exposureCompensation", s.exposureCompensation);
+            s.autoExposureMinEV = node.value("autoExposureMinEV", s.autoExposureMinEV);
+            s.autoExposureMaxEV = node.value("autoExposureMaxEV", s.autoExposureMaxEV);
+            s.exposureSpeedUp = node.value("exposureSpeedUp", s.exposureSpeedUp);
+            s.exposureSpeedDown = node.value("exposureSpeedDown", s.exposureSpeedDown);
+            s.bloom = node.value("bloom", s.bloom);
+            s.bloomIntensity = node.value("bloomIntensity", s.bloomIntensity);
+            const std::string tonemapper = node.value("tonemapper", std::string("agx-punchy"));
+            s.tonemapper = tonemapper == "aces" ? Tonemapper::Aces
+                         : tonemapper == "agx"  ? Tonemapper::AgX
+                                                : Tonemapper::AgXPunchy;
+            s.whiteBalanceKelvin = node.value("whiteBalanceKelvin", s.whiteBalanceKelvin);
+            s.whiteBalanceTint = node.value("whiteBalanceTint", s.whiteBalanceTint);
+            s.saturation = node.value("saturation", s.saturation);
+            s.contrast = node.value("contrast", s.contrast);
             return s;
         }
 
@@ -119,6 +142,24 @@ namespace atmos
                 { "imageBasedLighting", s.imageBasedLighting },
                 { "ambientIntensity", s.ambientIntensity },
                 { "reflectionIntensity", s.reflectionIntensity },
+                { "antiAliasing", s.antiAliasing == AntiAliasing::None ? "none" : "taa" },
+                { "specularAntiAliasing", s.specularAntiAliasing },
+                { "multiScatterSpecular", s.multiScatterSpecular },
+                { "exposureMode", s.exposureMode == ExposureMode::Manual ? "manual" : "auto" },
+                { "exposureCompensation", s.exposureCompensation },
+                { "autoExposureMinEV", s.autoExposureMinEV },
+                { "autoExposureMaxEV", s.autoExposureMaxEV },
+                { "exposureSpeedUp", s.exposureSpeedUp },
+                { "exposureSpeedDown", s.exposureSpeedDown },
+                { "bloom", s.bloom },
+                { "bloomIntensity", s.bloomIntensity },
+                { "tonemapper", s.tonemapper == Tonemapper::Aces ? "aces"
+                              : s.tonemapper == Tonemapper::AgX  ? "agx"
+                                                                 : "agx-punchy" },
+                { "whiteBalanceKelvin", s.whiteBalanceKelvin },
+                { "whiteBalanceTint", s.whiteBalanceTint },
+                { "saturation", s.saturation },
+                { "contrast", s.contrast },
             };
         }
     }
@@ -147,14 +188,22 @@ namespace atmos
             target.sunAzimuthDegrees = environment.value("sunAzimuthDegrees", target.sunAzimuthDegrees);
             target.sunElevationDegrees = environment.value("sunElevationDegrees", target.sunElevationDegrees);
             target.sunIntensity = environment.value("sunIntensity", target.sunIntensity);
-            target.exposure = environment.value("exposure", target.exposure);
+            // Before exposure moved into the render settings it was a linear multiplier here.
+            if (environment.contains("exposure"))
+                scene.renderSettings.exposureCompensation = std::log2(std::max(environment.value("exposure", 1.0f), 1e-3f));
         }
 
         if (root.contains("camera"))
             scene.camera = ReadCamera(root.at("camera"), scene.camera);
 
         if (root.contains("renderSettings"))
+        {
+            const float migratedCompensation = scene.renderSettings.exposureCompensation;
             scene.renderSettings = ReadRenderSettings(root.at("renderSettings"));
+
+            if (!root.at("renderSettings").contains("exposureCompensation"))
+                scene.renderSettings.exposureCompensation = migratedCompensation;
+        }
 
         for (const json& bookmark : root.value("cameraBookmarks", json::array()))
         {
@@ -202,7 +251,6 @@ namespace atmos
             { "sunAzimuthDegrees", scene.environment.sunAzimuthDegrees },
             { "sunElevationDegrees", scene.environment.sunElevationDegrees },
             { "sunIntensity", scene.environment.sunIntensity },
-            { "exposure", scene.environment.exposure },
         };
         root["camera"] = WriteCamera(scene.camera);
         root["renderSettings"] = WriteRenderSettings(scene.renderSettings);

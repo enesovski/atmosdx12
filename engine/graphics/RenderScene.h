@@ -32,11 +32,6 @@ namespace atmos
         }
     };
 
-    struct PostProcessSettings
-    {
-        float exposure = 1.0f;
-    };
-
     struct Material;
 
     inline constexpr uint32_t NoEntity = UINT32_MAX;
@@ -81,7 +76,6 @@ namespace atmos
     struct RenderScene
     {
         SkyEnvironment sky;
-        PostProcessSettings postProcess;
         RenderSettings settings;
         std::vector<MeshInstance> meshInstances;
         std::vector<RenderLight> lights;

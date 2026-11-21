@@ -29,6 +29,7 @@ namespace atmos::editor
 
         // Files
         int autosaveMinutes = 0;  // 0 = off
+        bool autoReloadShaders = true;  // recompile when a file under the shader folder changes
         std::vector<std::filesystem::path> recentScenes;
 
         void AddRecentScene(const std::filesystem::path& path);

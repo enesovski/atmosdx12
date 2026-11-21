@@ -55,7 +55,7 @@ float3 EvaluateImageBasedLighting(Surface surface)
     float3 reflection = reflect(-surface.view, surface.normal);
     float mip = surface.roughness * (Lighting.specularMipCount - 1.0);
     float3 prefiltered = specularCube.SampleLevel(LinearClamp, reflection, mip).rgb;
-    float3 specular = prefiltered * (surface.f0 * scaleBias.x + scaleBias.y);
+    float3 specular = prefiltered * (surface.f0 * scaleBias.x + scaleBias.y) * surface.energyCompensation;
 
     return (diffuse * Lighting.ambientIntensity + specular * Lighting.reflectionIntensity) * surface.occlusion;
 }

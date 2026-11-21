@@ -15,6 +15,7 @@ namespace atmos
             uint32_t gbufferAIndex;
             uint32_t gbufferBIndex;
             uint32_t gbufferCIndex;
+            uint32_t velocityIndex;
             uint32_t sceneColorUav;
         };
     }
@@ -38,6 +39,7 @@ namespace atmos
                 builder.ReadTexture(gbuffer.a);
                 builder.ReadTexture(gbuffer.b);
                 builder.ReadTexture(gbuffer.c);
+                builder.ReadTexture(gbuffer.velocity);
                 builder.ReadWriteTexture(sceneColor);
                 DeclareLightingReads(builder, lighting);
             },
@@ -50,6 +52,7 @@ namespace atmos
                     context.GetTexture(gbuffer.a).GetSrvIndex(),
                     context.GetTexture(gbuffer.b).GetSrvIndex(),
                     context.GetTexture(gbuffer.c).GetSrvIndex(),
+                    context.GetTexture(gbuffer.velocity).GetSrvIndex(),
                     context.GetTexture(sceneColor).GetUavIndex(),
                 });
                 commands.Dispatch((width + GroupSize - 1) / GroupSize, (height + GroupSize - 1) / GroupSize);

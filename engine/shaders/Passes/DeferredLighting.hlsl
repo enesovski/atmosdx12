@@ -11,6 +11,7 @@ struct DeferredLightingConstants
     uint gbufferAIndex;
     uint gbufferBIndex;
     uint gbufferCIndex;
+    uint velocityIndex;
     uint sceneColorUav;
 };
 
@@ -22,10 +23,24 @@ float3 HeatMap(float t)
     return saturate(float3(t * 2.0 - 0.5, t < 0.5 ? t * 2.0 : 2.0 - t * 2.0, 1.0 - t * 2.0));
 }
 
+// Direction as hue, speed as brightness (saturating at 16 pixels per frame).
+float3 VisualizeMotion(float2 velocityUv)
+{
+    float2 pixels = velocityUv * View.viewportSize;
+    float hue = atan2(pixels.y, pixels.x) / (2.0 * PI) + 0.5;
+    float3 rgb = saturate(abs(frac(hue + float3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0);
+    return rgb * saturate(length(pixels) / 16.0);
+}
+
 float3 GetDebugColor(GBufferData gbuffer, Surface surface, float2 pixel, float viewDepth)
 {
     switch (Lighting.debugView)
     {
+        case DebugViewMotionVectors:
+        {
+            Texture2D<float2> velocity = ResourceDescriptorHeap[Constants.velocityIndex];
+            return VisualizeMotion(velocity[uint2(pixel)]);
+        }
         case DebugViewBaseColor:        return gbuffer.baseColor;
         case DebugViewNormals:          return gbuffer.normal * 0.5 + 0.5;
         case DebugViewRoughness:        return gbuffer.roughness;
@@ -81,7 +96,8 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     Surface surface = MakeSurface(worldPosition, gbuffer.normal, gbuffer.baseColor, gbuffer.metallic, gbuffer.roughness,
                                   gbuffer.occlusion);
 
-    if (Lighting.debugView != DebugViewLit)
+    // The exposure view is lit; tonemapping colors it.
+    if (Lighting.debugView != DebugViewLit && Lighting.debugView != DebugViewExposure)
     {
         sceneColor[id.xy] = float4(GetDebugColor(gbuffer, surface, pixel, viewDepth), 1.0);
         return;
