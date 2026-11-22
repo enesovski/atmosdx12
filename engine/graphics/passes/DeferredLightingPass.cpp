@@ -31,9 +31,10 @@ namespace atmos
     void DeferredLightingPass::AddToGraph(RenderGraph& graph, const LightingConstants& constants,
                                           const LightingResources& lighting, RGTexture depth,
                                           const GBufferTargets& gbuffer, RGTexture sceneColor, uint32_t width,
-                                          uint32_t height) const
+                                          uint32_t height, const ScreenSpaceLighting& screenSpace,
+                                          const wchar_t* name) const
     {
-        graph.AddPass(L"Deferred Lighting",
+        graph.AddPass(name,
             [&](RGBuilder& builder) {
                 builder.ReadTexture(depth);
                 builder.ReadTexture(gbuffer.a);
@@ -42,11 +43,25 @@ namespace atmos
                 builder.ReadTexture(gbuffer.velocity);
                 builder.ReadWriteTexture(sceneColor);
                 DeclareLightingReads(builder, lighting);
+
+                if (screenSpace.ambientOcclusion.IsValid())
+                    builder.ReadTexture(screenSpace.ambientOcclusion);
+
+                if (screenSpace.reflections.IsValid())
+                    builder.ReadTexture(screenSpace.reflections);
             },
-            [this, constants, lighting, depth, gbuffer, sceneColor, width, height](RGContext& context) {
+            [this, constants, lighting, screenSpace, depth, gbuffer, sceneColor, width, height](RGContext& context) {
+                LightingConstants resolved = ResolveLightingConstants(context, lighting, constants);
+
+                if (screenSpace.ambientOcclusion.IsValid())
+                    resolved.ambientOcclusionIndex = context.GetTexture(screenSpace.ambientOcclusion).GetSrvIndex();
+
+                if (screenSpace.reflections.IsValid())
+                    resolved.reflectionIndex = context.GetTexture(screenSpace.reflections).GetSrvIndex();
+
                 CommandContext& commands = context.commands;
                 commands.SetPipeline(pipeline_);
-                commands.SetConstantBuffer(RootSlot::PassConstants, ResolveLightingConstants(context, lighting, constants));
+                commands.SetConstantBuffer(RootSlot::PassConstants, resolved);
                 commands.SetRootConstants(DeferredLightingConstants{
                     context.GetTexture(depth).GetSrvIndex(),
                     context.GetTexture(gbuffer.a).GetSrvIndex(),

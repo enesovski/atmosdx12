@@ -64,6 +64,18 @@ namespace atmos
         bool castsShadows = false;
     };
 
+    // An axis-aligned box probe: captured at `position`, influencing (and parallax-correcting inside)
+    // boxCenter +- extents.
+    struct RenderReflectionProbe
+    {
+        uint32_t entity = NoEntity;  // identifies the probe across frames
+        DirectX::XMFLOAT3 position{};
+        DirectX::XMFLOAT3 boxCenter{};
+        DirectX::XMFLOAT3 extents{};
+        float blendDistance = 1.0f;
+        float intensity = 1.0f;
+    };
+
     // Editor visualization drawn over the final image. Empty by default, so games pay nothing.
     struct ViewportOverlays
     {
@@ -79,6 +91,11 @@ namespace atmos
         RenderSettings settings;
         std::vector<MeshInstance> meshInstances;
         std::vector<RenderLight> lights;
+        std::vector<RenderReflectionProbe> reflectionProbes;
         ViewportOverlays overlays;
+
+        // Asset streaming state: probes wait until nothing is loading, and recapture when more is ready.
+        uint32_t assetRevision = 0;
+        bool assetsLoading = false;
     };
 }

@@ -62,6 +62,7 @@
     X(Pause, 0xE769)                   \
     X(Play, 0xE768)                    \
     X(Globe, 0xE909)                   \
+    X(ReflectionProbe, 0xE909)         \
     X(Shadow, 0xE793)
 
 namespace atmos::editor

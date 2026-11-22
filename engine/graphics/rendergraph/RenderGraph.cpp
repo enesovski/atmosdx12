@@ -362,6 +362,10 @@ namespace atmos
                 commands.ClearDepth(texture, access.subresource == RGBuilder::All ? 0 : access.subresource);
         }
 
+        // Passes that record through the native command list (the ImGui overlay) never flush, so the
+        // declared transitions must be in the list before the pass records anything.
+        commands.FlushBarriers();
+
         RGContext context(commands, *this);
         pass.execute(context);
 

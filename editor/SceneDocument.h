@@ -52,6 +52,7 @@ namespace atmos::editor
         EntityId CreateEntity(const std::string& name, EntityId parent = InvalidEntity);
         EntityId CreatePointLight(const DirectX::XMFLOAT3& position);
         EntityId CreateSpotLight(const DirectX::XMFLOAT3& position);
+        EntityId CreateReflectionProbe(const DirectX::XMFLOAT3& position);
         EntityId AddModel(const std::filesystem::path& path, const DirectX::XMFLOAT3& position);
         void DeleteSelection();
         void DuplicateSelection();

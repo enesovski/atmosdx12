@@ -1,12 +1,18 @@
 #ifndef ATMOS_SURFACE_LIGHTING_HLSLI
 #define ATMOS_SURFACE_LIGHTING_HLSLI
 
+#include "Lighting/AmbientOcclusion.hlsli"
 #include "Lighting/BRDF.hlsli"
+#include "Lighting/ContactShadows.hlsli"
 #include "Lighting/ImageBasedLighting.hlsli"
 #include "Lighting/LightClusters.hlsli"
+#include "Lighting/ReflectionProbes.hlsli"
 #include "Lighting/Shadows.hlsli"
 
-// Shared by deferred lighting and forward transparents: sun + clustered local lights + sky.
+// Shared by deferred lighting, forward transparents and probe captures:
+//   direct    sun + clustered local lights, shadow maps, optional contact shadows
+//   indirect  sky irradiance (diffuse) and SSR over probes over sky (specular), with optional
+//             screen-space AO, bent normals and specular occlusion (deferred only)
 
 // BRDF times NoL for one light direction.
 float3 EvaluateBRDF(Surface surface, float3 lightDirection)
@@ -40,7 +46,7 @@ float GetSpotAttenuation(LightData light, float3 lightDirection)
     return attenuation * attenuation;
 }
 
-float3 EvaluateLocalLight(Surface surface, LightData light)
+float3 EvaluateLocalLight(Surface surface, LightData light, ContactShadowInputs contact)
 {
     float3 toLight = light.position - surface.position;
     float distanceSquared = dot(toLight, toLight);
@@ -48,36 +54,131 @@ float3 EvaluateLocalLight(Surface surface, LightData light)
     if (distanceSquared > light.range * light.range)
         return 0.0;
 
-    float3 lightDirection = toLight * rsqrt(distanceSquared);
+    float distance = sqrt(distanceSquared);
+    float3 lightDirection = toLight / distance;
     float attenuation = GetDistanceAttenuation(distanceSquared, light.range);
 
     if (light.type == LightTypeSpot)
         attenuation *= GetSpotAttenuation(light, lightDirection);
 
-    if (attenuation <= 0.0)
+    if (attenuation <= 0.0 || dot(surface.normal, lightDirection) <= 0.0)
         return 0.0;
 
     float shadow = SampleLocalShadow(light, surface.position, surface.normal);
+
+    // Contact shadows only refine lights that already cast shadow-map shadows.
+    if (contact.enabled && shadow > 0.0 && light.shadowViewIndex != NoShadow)
+        shadow = min(shadow, TraceContactShadow(contact, surface.position, lightDirection, distance));
+
     return EvaluateBRDF(surface, lightDirection) * light.color * attenuation * shadow;
 }
 
-float3 EvaluateSun(Surface surface, float viewDepth)
+float3 EvaluateSun(Surface surface, float viewDepth, ContactShadowInputs contact)
 {
+    if (Lighting.sunIntensity <= 0.0 || dot(surface.normal, Lighting.sunDirection) <= 0.0)
+        return 0.0;
+
     float shadow = SampleSunShadow(surface.position, surface.normal, viewDepth);
+
+    if (contact.enabled && shadow > 0.0)
+        shadow = min(shadow, TraceContactShadow(contact, surface.position, Lighting.sunDirection, contact.length));
+
     return EvaluateBRDF(surface, Lighting.sunDirection) * Lighting.sunColor * Lighting.sunIntensity * shadow;
 }
 
-float3 EvaluateLighting(Surface surface, float2 pixel, float viewDepth)
+float3 EvaluateDirectLighting(Surface surface, float2 pixel, float viewDepth, ContactShadowInputs contact)
 {
-    float3 color = EvaluateSun(surface, viewDepth);
+    float3 color = EvaluateSun(surface, viewDepth, contact);
+
+    // Probe faces are not the camera the light grid was built for: test every light instead.
+    if (IsProbeCapture())
+    {
+        for (uint i = 0; i < Lighting.lightCount; ++i)
+            color += EvaluateLocalLight(surface, LoadLight(i), contact);
+
+        return color;
+    }
 
     uint clusterIndex = GetClusterIndex(GetClusterCoordinate(pixel, viewDepth));
     uint lightCount = GetClusterLightCount(clusterIndex);
 
     for (uint i = 0; i < lightCount; ++i)
-        color += EvaluateLocalLight(surface, LoadLight(GetClusterLightIndex(clusterIndex, i)));
+        color += EvaluateLocalLight(surface, LoadLight(GetClusterLightIndex(clusterIndex, i)), contact);
 
-    return color + EvaluateImageBasedLighting(surface);
+    return color;
+}
+
+// Screen-space terms for indirect lighting; the defaults mean "none".
+struct IndirectInputs
+{
+    bool hasScreenSpaceAO;
+    float ambientOcclusion;    // GTAO visibility
+    float3 bentNormal;         // world space, average unoccluded direction
+    float3 ssrRadiance;
+    float ssrConfidence;       // share of SSR rays that hit something on screen
+};
+
+IndirectInputs MakeIndirectInputs(Surface surface)
+{
+    IndirectInputs inputs;
+    inputs.hasScreenSpaceAO = false;
+    inputs.ambientOcclusion = 1.0;
+    inputs.bentNormal = surface.normal;
+    inputs.ssrRadiance = 0.0;
+    inputs.ssrConfidence = 0.0;
+    return inputs;
+}
+
+struct IndirectLighting
+{
+    float3 diffuse;
+    float3 specular;
+    float3 reflectedRadiance;  // specular radiance before the BRDF scale (Reflections view)
+    float occlusion;           // min(material AO, GTAO)
+};
+
+IndirectLighting EvaluateIndirectLighting(Surface surface, IndirectInputs inputs)
+{
+    IndirectLighting result;
+    result.occlusion = min(surface.occlusion, inputs.ambientOcclusion);
+
+    float NoV = saturate(dot(surface.normal, surface.view));
+    float3 kS = F_SchlickRoughness(surface.f0, NoV, surface.roughness);
+
+    // Diffuse: sky irradiance along the bent normal, with multi-bounce occlusion.
+    result.diffuse = 0.0;
+
+    if (Lighting.imageBasedLightingEnabled)
+    {
+        float3 irradiance = EvaluateIrradiance(inputs.bentNormal) * Lighting.ambientIntensity;
+        result.diffuse = surface.diffuseColor * irradiance * (1.0 - kS) * MultiBounceAO(result.occlusion, surface.diffuseColor);
+    }
+
+    // Specular: SSR over probes over sky. SSR traced its own visibility; the environment is occluded
+    // by the visibility cone when screen-space AO provides one, else by the AO value itself.
+    float3 reflection = reflect(-surface.view, surface.normal);
+    float specularOcclusion = result.occlusion;
+
+    if (inputs.hasScreenSpaceAO && (Lighting.flags & LightingFlagSpecularOcclusion))
+    {
+        specularOcclusion = min(surface.occlusion,
+                                ComputeSpecularOcclusion(inputs.ambientOcclusion, inputs.bentNormal, reflection, surface.roughness));
+    }
+
+    float3 environment = SampleSpecularEnvironment(surface.position, reflection, surface.roughness) * specularOcclusion;
+    result.reflectedRadiance = lerp(environment, inputs.ssrRadiance, inputs.ssrConfidence);
+
+    Texture2D<float2> brdfLut = ResourceDescriptorHeap[Lighting.brdfLutIndex];
+    float2 scaleBias = brdfLut.SampleLevel(LinearClamp, float2(NoV, surface.roughness), 0);
+    result.specular = result.reflectedRadiance * (surface.f0 * scaleBias.x + scaleBias.y) * surface.energyCompensation;
+    return result;
+}
+
+// Everything, without screen-space terms (transparents).
+float3 EvaluateLighting(Surface surface, float2 pixel, float viewDepth)
+{
+    IndirectLighting indirect = EvaluateIndirectLighting(surface, MakeIndirectInputs(surface));
+    return EvaluateDirectLighting(surface, pixel, viewDepth, NoContactShadows()) + indirect.diffuse + indirect.specular;
 }
 
 #endif

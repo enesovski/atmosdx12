@@ -48,9 +48,30 @@ struct LightingConstants
     uint shadowFilter;
     float reflectionIntensity;
     uint multiScatterEnabled;
+
+    uint ambientOcclusionIndex;        // half-resolution GTAO (bent normal, AO), or NoResource
+    uint reflectionIndex;              // SSR (radiance, confidence), or NoResource
+    uint probeBufferIndex;
+    uint probeCount;
+
+    uint probeCubeArrayIndex;
+    uint flags;                        // LightingFlag*
+    float contactShadowLength;
+    uint padding;
 };
 
 ConstantBuffer<LightingConstants> Lighting : register(b2);
+
+// Mirrors NoResource and LightingFlags in graphics/lighting/LightingTypes.h.
+static const uint NoResource = 0xFFFFFFFF;
+static const uint LightingFlagSpecularOcclusion = 1u << 0;
+static const uint LightingFlagContactShadows = 1u << 1;
+static const uint LightingFlagProbeCapture = 1u << 2;  // all lights, cascades by bounds, sky-only ambient
+
+bool IsProbeCapture()
+{
+    return (Lighting.flags & LightingFlagProbeCapture) != 0;
+}
 
 // Mirrors LightGpuData in graphics/lighting/LightingTypes.h.
 static const uint LightTypePoint = 0;
@@ -82,6 +103,9 @@ static const uint DebugViewShadowCascades = 7;
 static const uint DebugViewLightComplexity = 8;
 static const uint DebugViewMotionVectors = 9;
 static const uint DebugViewExposure = 10;
+static const uint DebugViewDirectLighting = 11;
+static const uint DebugViewIndirectLighting = 12;
+static const uint DebugViewReflections = 13;
 
 // Mirrors ShadowFilter in scene/RenderSettings.h.
 static const uint ShadowFilterHard = 0;

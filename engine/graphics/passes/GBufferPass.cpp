@@ -35,7 +35,8 @@ namespace atmos
 
     GBufferTargets GBufferPass::AddToGraph(RenderGraph& graph, const GpuScene& scene, const DrawList& drawList,
                                            uint32_t viewBufferIndex, RGTexture depth, RGTexture sceneColor,
-                                           uint32_t width, uint32_t height) const
+                                           uint32_t width, uint32_t height, uint32_t viewIndex,
+                                           const wchar_t* name) const
     {
         auto createTarget = [&](DXGI_FORMAT format, const wchar_t* name) {
             return graph.CreateTexture({ .width = width, .height = height, .format = format, .debugName = name });
@@ -49,7 +50,7 @@ namespace atmos
                                   .clearColor = { 0.0f, 0.0f, 0.0f, 0.0f }, .debugName = L"Velocity" }),
         };
 
-        graph.AddPass(L"GBuffer",
+        graph.AddPass(name,
             [&](RGBuilder& builder) {
                 builder.ReadDepth(depth);
                 builder.WriteColor(targets.a, LoadOp::DontCare);
@@ -58,16 +59,16 @@ namespace atmos
                 builder.WriteColor(sceneColor, LoadOp::Clear);
                 builder.WriteColor(targets.velocity, LoadOp::Clear);
             },
-            [this, &scene, &drawList, viewBufferIndex](RGContext& context) {
+            [this, &scene, &drawList, viewBufferIndex, viewIndex](RGContext& context) {
                 CommandContext& commands = context.commands;
 
                 commands.SetPipeline(singleSidedPipeline_);
-                scene.RecordDraws(commands, drawList, DrawBucket::Opaque, viewBufferIndex, 0);
-                scene.RecordDraws(commands, drawList, DrawBucket::Masked, viewBufferIndex, 0);
+                scene.RecordDraws(commands, drawList, DrawBucket::Opaque, viewBufferIndex, viewIndex);
+                scene.RecordDraws(commands, drawList, DrawBucket::Masked, viewBufferIndex, viewIndex);
 
                 commands.SetPipeline(doubleSidedPipeline_);
-                scene.RecordDraws(commands, drawList, DrawBucket::OpaqueDoubleSided, viewBufferIndex, 0);
-                scene.RecordDraws(commands, drawList, DrawBucket::MaskedDoubleSided, viewBufferIndex, 0);
+                scene.RecordDraws(commands, drawList, DrawBucket::OpaqueDoubleSided, viewBufferIndex, viewIndex);
+                scene.RecordDraws(commands, drawList, DrawBucket::MaskedDoubleSided, viewBufferIndex, viewIndex);
             });
 
         return targets;

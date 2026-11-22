@@ -8,8 +8,8 @@ AtmosDX12 is a C++20 / Direct3D 12 / HLSL (SM 6.6) render engine in development,
 Unreal's rendering layer. `engine/` builds the `AtmosEngine` static library, `editor/` builds the `AtmosEditor`
 library (a docked ImGui editor like Unity's or Unreal's), and `app/` builds the `AtmosDX12` executable that runs it.
 
-**ROADMAP.md is the plan of record.** Phases 0-5 are done; Phase 6 (screen-space lighting: GTAO, SSR,
-reflection probes) is next. The focus is rendering quality on static scenes (Sponza): reflections, GI and ray
+**ROADMAP.md is the plan of record.** Phases 0-6 are done; Phase 7 (ray tracing: RT shadows, AO, reflections and
+a reference path tracer) is next. The focus is rendering quality on static scenes (Sponza): reflections, GI and ray
 tracing. Animation, particles and terrain are out of scope. Each phase's
 decisions are recorded in `docs/phase-N-plan.md`. Follow
 the roadmap's order and its "done when" criteria, and say so when a task conflicts with it. ARCHITECTURE.md
@@ -35,6 +35,10 @@ cmake --build build --config Debug
 - `--dump-frame` logs the first frame's render graph (live and culled passes) and culling stats.
 - `--gpu-validation` turns on GPU-based validation.
 - `--spawn-lights N` adds N random point lights.
+- `--screenshot file` renders until streaming and probe captures settle (plus 150 frames), saves a PNG of the
+  fullscreen viewport, logs per-pass GPU times and exits; with `--view "Reflections"` (any view-mode name) and
+  `--camera x,y,z,yaw,pitch` it is the tool for A/B and regression shots. It leaves recent scenes and editor
+  prefs untouched.
 
 **Build notes:**
 
@@ -49,10 +53,11 @@ cmake --build build --config Debug
   `editor/ThirdParty.cmake`. The first configure needs network access. DirectXTex is built with `/O2` even in
   Debug, because BC compression is unusably slow otherwise; its BC7 DirectCompute shaders are compiled with the
   SDK's `fxc` from `engine/ThirdParty.cmake` (not its `CompileShaders.cmd`).
-- **Shader layout:** `Common.hlsli` (view constants, samplers), `Scene/` (draw and material loading, GBuffer
-  encoding), `Lighting/` (BRDF, clusters, shadows, IBL, and `SurfaceLighting.hlsli`, the one lighting function
-  shared by deferred and transparent), `PostProcess/` (display transforms and grading), `Sky/`, and `Passes/`
-  (one entry-point file per pass).
+- **Shader layout:** `Common.hlsli` (view constants, samplers, view-space and noise helpers), `Scene/` (draw and
+  material loading, GBuffer encoding), `Lighting/` (BRDF, clusters, shadows, IBL, AO application, contact
+  shadows, reflection probes, and `SurfaceLighting.hlsli`, the one lighting code shared by deferred, transparent
+  and probe captures), `PostProcess/` (display transforms and grading), `Sky/`, and `Passes/` (one entry-point
+  file per pass).
 - **Shaders:** `AtmosDX12RuntimeFiles` copies `engine/shaders/` and the SDK's `dxcompiler.dll`/`dxil.dll` next to the
   exe on every build. Shaders compile at startup, so HLSL errors are startup exceptions. The editor compiles from
   `engine/shaders/` directly and **hot-reloads** on save (or Ctrl+Shift+R); a compile error is logged and the
@@ -152,7 +157,9 @@ constants. Mesh vertices are pulled from `ByteAddressBuffer`s; there are no inpu
 - **Matrices:** row-major with row vectors on CPU and GPU (DXC `-Zpr`, `mul(v, M)`).
 - **Mirrored types:** `ShaderInterop.h` (`ViewConstants`, `ViewFlags`, `ViewData`)/`Common.hlsli` +
   `Scene/ViewData.hlsli`, `GpuScene.h` (`DrawData` with `previousWorld`) + `Material.h`/`Scene/SceneData.hlsli`,
-  `lighting/LightingTypes.h`/`Lighting/LightingCommon.hlsli`, `RenderSettings.h`'s `DebugView`, `ShadowFilter` and
+  `lighting/LightingTypes.h` (`LightingConstants`, `LightingFlags`)/`Lighting/LightingCommon.hlsli`,
+  `lighting/ReflectionProbes.h`'s `ReflectionProbeGpuData`/`Lighting/ReflectionProbes.hlsli`, `RenderSettings.h`'s
+  `DebugView`, `ShadowFilter` and
   `Tonemapper`, each post pass's root constants, and `MeshData.h`'s `VertexAttributes` are mirrored types. Change both sides together, and bump the model
   `FormatVersion` when the vertex layout changes.
 - **Errors:** `ThrowIfFailed(hr, "what")` throws `DxException` with the HRESULT and call site. `ATMOS_ASSERT` is for

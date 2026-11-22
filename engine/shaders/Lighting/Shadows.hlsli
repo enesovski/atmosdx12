@@ -62,6 +62,20 @@ uint SelectCascade(float viewDepth)
     return cascade;
 }
 
+// The first (sharpest) cascade whose map covers the point, or cascadeCount if none does.
+uint SelectCascadeByBounds(float3 worldPosition)
+{
+    for (uint i = 0; i < Lighting.cascadeCount; ++i)
+    {
+        float3 coord = ProjectToShadowMap(LoadView(Lighting.viewBufferIndex, 1 + i), worldPosition);
+
+        if (all(coord.xy > 0.01) && all(coord.xy < 0.99))
+            return i;
+    }
+
+    return Lighting.cascadeCount;
+}
+
 // Sun visibility. The receiver is pushed along its normal by a few cascade texels (normal-offset
 // bias) so slopes do not self-shadow; the shadow pass adds slope-scaled depth bias on top.
 float SampleSunShadow(float3 worldPosition, float3 normal, float viewDepth)
@@ -69,10 +83,25 @@ float SampleSunShadow(float3 worldPosition, float3 normal, float viewDepth)
     if (!Lighting.sunShadowsEnabled)
         return 1.0;
 
-    if (viewDepth > Lighting.cascadeSplits[Lighting.cascadeCount - 1])
-        return 1.0;
+    uint cascade = 0;
 
-    uint cascade = SelectCascade(viewDepth);
+    if (IsProbeCapture())
+    {
+        // Probe faces are not the camera the cascades were fitted to: take the first cascade that
+        // contains the point instead of selecting by view depth.
+        cascade = SelectCascadeByBounds(worldPosition);
+
+        if (cascade >= Lighting.cascadeCount)
+            return 1.0;
+    }
+    else
+    {
+        if (viewDepth > Lighting.cascadeSplits[Lighting.cascadeCount - 1])
+            return 1.0;
+
+        cascade = SelectCascade(viewDepth);
+    }
+
     ViewData shadowView = LoadView(Lighting.viewBufferIndex, 1 + cascade);
 
     float3 offsetPosition = worldPosition + normal * shadowView.texelWorldSize * Lighting.shadowNormalOffset;

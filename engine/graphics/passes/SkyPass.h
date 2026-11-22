@@ -15,7 +15,9 @@ namespace atmos
     public:
         SkyPass(const GraphicsDevice& device, const ShaderCompiler& compiler);
 
-        void AddToGraph(RenderGraph& graph, const SkyEnvironment& sky, RGTexture depth, RGTexture sceneColor) const;
+        // `sunDisk` off for reflection-probe captures: the sun reaches surfaces as a direct light.
+        void AddToGraph(RenderGraph& graph, const SkyEnvironment& sky, RGTexture depth, RGTexture sceneColor,
+                        bool sunDisk = true, const wchar_t* name = L"Sky") const;
 
     private:
         PipelineState pipeline_;

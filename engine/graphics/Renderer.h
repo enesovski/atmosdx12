@@ -64,6 +64,7 @@ namespace atmos
         const GraphicsDevice& GetDevice() const { return device_; }
         const RenderFrameStats& GetFrameStats() const { return frameStats_; }
         void RequestSkyLightRecapture() { sceneRenderer_->RequestSkyLightRecapture(); }
+        void RequestReflectionProbeRecapture() { sceneRenderer_->RequestReflectionProbeRecapture(); }
 
         // Recompiles every shader by rebuilding the scene renderer (waits for the GPU). On a compile error
         // the old renderer keeps running and the error is logged. Returns success.

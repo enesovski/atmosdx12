@@ -35,7 +35,7 @@ namespace atmos
 
         GBufferTargets AddToGraph(RenderGraph& graph, const GpuScene& scene, const DrawList& drawList,
                                   uint32_t viewBufferIndex, RGTexture depth, RGTexture sceneColor, uint32_t width,
-                                  uint32_t height) const;
+                                  uint32_t height, uint32_t viewIndex = 0, const wchar_t* name = L"GBuffer") const;
 
     private:
         PipelineState singleSidedPipeline_;

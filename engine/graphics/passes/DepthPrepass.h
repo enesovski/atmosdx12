@@ -11,8 +11,9 @@ namespace atmos
     public:
         DepthPrepass(const GraphicsDevice& device, const ShaderCompiler& compiler);
 
+        // `viewIndex` selects the view in the view buffer (0: the camera; probe faces use their own).
         void AddToGraph(RenderGraph& graph, const GpuScene& scene, const DrawList& drawList, uint32_t viewBufferIndex,
-                        RGTexture depth) const;
+                        RGTexture depth, uint32_t viewIndex = 0, const wchar_t* name = L"Depth Prepass") const;
 
     private:
         DepthPipelines pipelines_;

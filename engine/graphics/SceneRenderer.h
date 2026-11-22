@@ -3,6 +3,7 @@
 #include "graphics/GpuScene.h"
 #include "graphics/ShaderInterop.h"
 #include "graphics/lighting/LightSetup.h"
+#include "graphics/lighting/ReflectionProbes.h"
 #include "graphics/lighting/SkyLight.h"
 #include "graphics/passes/DeferredLightingPass.h"
 #include "graphics/passes/DepthPrepass.h"
@@ -16,9 +17,13 @@
 #include "graphics/postprocess/Bloom.h"
 #include "graphics/postprocess/TemporalAA.h"
 #include "graphics/postprocess/TonemapPass.h"
+#include "graphics/screenspace/AmbientOcclusion.h"
+#include "graphics/screenspace/DepthPyramid.h"
+#include "graphics/screenspace/ScreenSpaceReflections.h"
 
 #include <DirectXMath.h>
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -38,16 +43,20 @@ namespace atmos
         uint32_t shadowedLights = 0;
         uint32_t shadowViews = 0;
         uint32_t shadowDraws = 0;
+        uint32_t reflectionProbes = 0;       // captured and in use
+        uint32_t reflectionProbesPending = 0;  // waiting for a capture
     };
 
     // Called right after tonemapping with the output texture (before editor overlays), e.g. to copy it.
     using PostTonemapHook = std::function<void(RenderGraph&, RGTexture output)>;
 
     // Renders the scene for one camera, deferred (Unreal's DeferredShadingSceneRenderer):
-    //   Prepare()   CPU: jitter, draw data, lights, shadow views, per-view culling, view constants
-    //   AddPasses() GPU: shadows, depth prepass, GBuffer, light grid, lighting, sky, transparents at the
-    //               render resolution; then TAA (upsampling to the output), auto exposure, bloom and
-    //               tonemapping; then editor overlays when the scene asks for them
+    //   Prepare()   CPU: jitter, draw data, lights, shadow views, reflection-probe scheduling, per-view
+    //               culling, view constants
+    //   AddPasses() GPU: shadows, light grid, [one reflection-probe capture], depth prepass, GBuffer,
+    //               Hi-Z, GTAO, SSR, lighting, sky, transparents at the render resolution; then TAA
+    //               (upsampling to the output), auto exposure, bloom and tonemapping; then editor
+    //               overlays when the scene asks for them
     class SceneRenderer
     {
     public:
@@ -61,9 +70,13 @@ namespace atmos
 
         const SceneRenderStats& GetStats() const { return stats_; }
         void RequestSkyLightRecapture() { skyLight_.RequestRecapture(); }
+        void RequestReflectionProbeRecapture() { reflectionProbes_.RequestRecapture(); }
 
     private:
         bool IsCameraCut(const RenderView& view) const;
+        void PrepareProbeCapture(const DirectX::XMFLOAT3& capturePosition);
+        void AddProbeCapture(RenderGraph& graph, const RenderScene& scene, const LightingResources& lighting,
+                             RGTexture probeCubes);
         void AddPostProcessing(RenderGraph& graph, const RenderScene& scene, RGTexture sceneColor, RGTexture depth,
                                RGTexture velocity, RGTexture output, const PostTonemapHook& postTonemap);
 
@@ -72,6 +85,7 @@ namespace atmos
         FrameStructuredBuffer<ViewData> viewBuffer_;
         FrameStructuredBuffer<LightGpuData> lightBuffer_;
         SkyLight skyLight_;
+        ReflectionProbes reflectionProbes_;
 
         ShadowPass shadowPass_;
         DepthPrepass depthPrepass_;
@@ -80,6 +94,9 @@ namespace atmos
         DeferredLightingPass deferredLightingPass_;
         SkyPass skyPass_;
         TransparentPass transparentPass_;
+        DepthPyramid depthPyramid_;
+        AmbientOcclusion ambientOcclusion_;
+        ScreenSpaceReflections screenSpaceReflections_;
         TemporalAA temporalAA_;
         AutoExposure autoExposure_;
         Bloom bloom_;
@@ -91,6 +108,14 @@ namespace atmos
         std::vector<DrawList> shadowDrawLists_;
         LightingConstants lightingConstants_{};
         SceneRenderStats stats_;
+
+        // Reflection-probe capture of this frame (when capturingProbe_)
+        bool capturingProbe_ = false;
+        std::array<DrawList, 6> probeFaceDrawLists_;
+        std::array<uint32_t, 6> probeFaceViewIndices_{};
+        std::array<ViewConstants, 6> probeFaceConstants_{};
+        LightingConstants probeLightingConstants_{};
+        ViewConstants cameraConstants_{};  // rebound after the capture faces
 
         uint32_t renderWidth_ = 0;
         uint32_t renderHeight_ = 0;

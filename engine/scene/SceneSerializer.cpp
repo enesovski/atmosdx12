@@ -64,6 +64,26 @@ namespace atmos
             return node;
         }
 
+        ReflectionProbeComponent ReadReflectionProbe(const json& node)
+        {
+            ReflectionProbeComponent probe;
+            probe.extents = ReadFloat3(node, "extents", probe.extents);
+            probe.boxOffset = ReadFloat3(node, "boxOffset", probe.boxOffset);
+            probe.blendDistance = node.value("blendDistance", probe.blendDistance);
+            probe.intensity = node.value("intensity", probe.intensity);
+            return probe;
+        }
+
+        json WriteReflectionProbe(const ReflectionProbeComponent& probe)
+        {
+            return {
+                { "extents", ToJson(probe.extents) },
+                { "boxOffset", ToJson(probe.boxOffset) },
+                { "blendDistance", probe.blendDistance },
+                { "intensity", probe.intensity },
+            };
+        }
+
         std::string ToGenericUtf8(const std::filesystem::path& path)
         {
             return ToUtf8(path.generic_wstring());
@@ -106,6 +126,16 @@ namespace atmos
             s.reflectionIntensity = node.value("reflectionIntensity", s.reflectionIntensity);
             s.antiAliasing = node.value("antiAliasing", std::string("taa")) == "none" ? AntiAliasing::None
                                                                                       : AntiAliasing::Temporal;
+            s.ambientOcclusion = node.value("ambientOcclusion", s.ambientOcclusion);
+            s.aoRadius = node.value("aoRadius", s.aoRadius);
+            s.aoPower = node.value("aoPower", s.aoPower);
+            s.specularOcclusion = node.value("specularOcclusion", s.specularOcclusion);
+            s.screenSpaceReflections = node.value("screenSpaceReflections", s.screenSpaceReflections);
+            s.ssrMaxRoughness = node.value("ssrMaxRoughness", s.ssrMaxRoughness);
+            s.ssrThickness = node.value("ssrThickness", s.ssrThickness);
+            s.reflectionProbes = node.value("reflectionProbes", s.reflectionProbes);
+            s.contactShadows = node.value("contactShadows", s.contactShadows);
+            s.contactShadowLength = node.value("contactShadowLength", s.contactShadowLength);
             s.specularAntiAliasing = node.value("specularAntiAliasing", s.specularAntiAliasing);
             s.multiScatterSpecular = node.value("multiScatterSpecular", s.multiScatterSpecular);
             s.exposureMode = node.value("exposureMode", std::string("auto")) == "manual" ? ExposureMode::Manual
@@ -143,6 +173,16 @@ namespace atmos
                 { "ambientIntensity", s.ambientIntensity },
                 { "reflectionIntensity", s.reflectionIntensity },
                 { "antiAliasing", s.antiAliasing == AntiAliasing::None ? "none" : "taa" },
+                { "ambientOcclusion", s.ambientOcclusion },
+                { "aoRadius", s.aoRadius },
+                { "aoPower", s.aoPower },
+                { "specularOcclusion", s.specularOcclusion },
+                { "screenSpaceReflections", s.screenSpaceReflections },
+                { "ssrMaxRoughness", s.ssrMaxRoughness },
+                { "ssrThickness", s.ssrThickness },
+                { "reflectionProbes", s.reflectionProbes },
+                { "contactShadows", s.contactShadows },
+                { "contactShadowLength", s.contactShadowLength },
                 { "specularAntiAliasing", s.specularAntiAliasing },
                 { "multiScatterSpecular", s.multiScatterSpecular },
                 { "exposureMode", s.exposureMode == ExposureMode::Manual ? "manual" : "auto" },
@@ -236,6 +276,9 @@ namespace atmos
 
             if (node.contains("light"))
                 entity.light = ReadLight(node.at("light"));
+
+            if (node.contains("reflectionProbe"))
+                entity.reflectionProbe = ReadReflectionProbe(node.at("reflectionProbe"));
         }
 
         return scene;
@@ -287,6 +330,9 @@ namespace atmos
 
             if (entity.light)
                 node["light"] = WriteLight(*entity.light);
+
+            if (entity.reflectionProbe)
+                node["reflectionProbe"] = WriteReflectionProbe(*entity.reflectionProbe);
 
             if (entity.model)
             {

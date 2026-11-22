@@ -98,6 +98,31 @@ namespace atmos::editor
             }
         }
 
+        // The probe's axis-aligned box: its influence and parallax volume.
+        void DrawProbeBox(ImDrawList* draw, const ViewportProjection& projection, const ReflectionProbeComponent& probe,
+                          const XMFLOAT4X4& world, ImU32 color, float thickness)
+        {
+            const XMFLOAT3 c(world._41 + probe.boxOffset.x, world._42 + probe.boxOffset.y, world._43 + probe.boxOffset.z);
+            const XMFLOAT3 e = probe.extents;
+            XMFLOAT3 corners[8];
+
+            for (int i = 0; i < 8; ++i)
+                corners[i] = { c.x + ((i & 1) ? e.x : -e.x), c.y + ((i & 2) ? e.y : -e.y), c.z + ((i & 4) ? e.z : -e.z) };
+
+            // Corners differing in one bit share an edge.
+            for (int i = 0; i < 8; ++i)
+            {
+                for (int bit = 1; bit < 8; bit <<= 1)
+                {
+                    if (!(i & bit))
+                    {
+                        const XMFLOAT3 edge[2] = { corners[i], corners[i | bit] };
+                        DrawWorldPolyline(draw, projection, edge, 2, false, color, thickness);
+                    }
+                }
+            }
+        }
+
         ImU32 GetIconColor(const XMFLOAT3& color)
         {
             // Normalized hue, lifted toward white so dim or saturated lights stay readable.
@@ -320,7 +345,7 @@ namespace atmos::editor
         ViewportSettings& viewport = context.viewport;
         ImGui::SeparatorText("Overlays");
         ImGui::MenuItem("Light Icons", nullptr, &viewport.showLightIcons);
-        ImGui::MenuItem("Light Ranges (selected)", nullptr, &viewport.showLightRanges);
+        ImGui::MenuItem("Light Ranges and Probe Boxes (selected)", nullptr, &viewport.showLightRanges);
         ImGui::MenuItem("Selection Outline", nullptr, &viewport.showSelectionOutline);
         ImGui::MenuItem("Wireframe", nullptr, &viewport.wireframe);
         ImGui::SeparatorText("Information");
@@ -435,13 +460,16 @@ namespace atmos::editor
         {
             const Entity& entity = scene.GetEntity(id);
 
-            if (!entity.light)
+            if (!entity.light && !entity.reflectionProbe)
                 continue;
 
             const bool selected = selection.IsSelected(id);
 
-            if (selected && context.viewport.showLightRanges)
+            if (selected && context.viewport.showLightRanges && entity.light)
                 DrawLightRange(draw, projection, *entity.light, world[id], ToU32(colors.warning, 0.75f), 1.5f * uiScale);
+
+            if (selected && context.viewport.showLightRanges && entity.reflectionProbe)
+                DrawProbeBox(draw, projection, *entity.reflectionProbe, world[id], ToU32(colors.accent, 0.75f), 1.5f * uiScale);
 
             if (!context.viewport.showLightIcons)
                 continue;
@@ -455,7 +483,9 @@ namespace atmos::editor
             lightIcons_.push_back({ id, *screen });
 
             ImFont* font = GetFont(FontRole::Icons);
-            const IconGlyph& icon = entity.light->type == LightType::Spot ? Icon::SpotLight : Icon::PointLight;
+            const IconGlyph& icon = !entity.light                       ? Icon::ReflectionProbe
+                                  : entity.light->type == LightType::Spot ? Icon::SpotLight
+                                                                          : Icon::PointLight;
             const ImVec2 iconSize = font->CalcTextSizeA(font->FontSize, FLT_MAX, 0.0f, icon);
             const ImVec2 center = ToImVec2(*screen);
             const float radius = font->FontSize * 0.75f;
@@ -466,7 +496,8 @@ namespace atmos::editor
             if (selected)
                 draw->AddCircle(center, radius, ToU32(colors.accent), 0, 2.0f * uiScale);
 
-            const ImU32 iconColor = (GetIconColor(entity.light->color) & 0x00FFFFFF) |
+            const XMFLOAT3 tint = entity.light ? entity.light->color : XMFLOAT3(0.55f, 0.8f, 1.0f);
+            const ImU32 iconColor = (GetIconColor(tint) & 0x00FFFFFF) |
                                     (static_cast<ImU32>(255 * alpha) << IM_COL32_A_SHIFT);
             draw->AddText(font, font->FontSize, ImVec2(center.x - iconSize.x * 0.5f, center.y - iconSize.y * 0.5f),
                           iconColor, icon);

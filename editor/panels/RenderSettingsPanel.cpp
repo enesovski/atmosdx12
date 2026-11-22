@@ -220,6 +220,19 @@ namespace atmos::editor
             }
         }
 
+        // Contact shadows
+        changed |= Category("Contact Shadows", Icon::Shadow, &settings.contactShadows, "ContactShadowsMenu", false,
+            [&] {
+                PropertyGrid grid("ContactShadows");
+                return grid.Slider("Length", settings.contactShadowLength, defaults.contactShadowLength, 0.05f, 1.0f,
+                                   "%.2f m", false,
+                                   "How far each pixel marches toward the sun and shadowed lights in screen space");
+            },
+            [&] {
+                settings.contactShadows = defaults.contactShadows;
+                settings.contactShadowLength = defaults.contactShadowLength;
+            });
+
         // Sky lighting
         {
             const widgets::SectionState section =
@@ -251,6 +264,73 @@ namespace atmos::editor
                     context.renderer.RequestSkyLightRecapture();
 
                 widgets::Tooltip("The sky is captured automatically when the sun moves");
+            }
+        }
+
+        // Ambient occlusion
+        changed |= Category("Ambient Occlusion", Icon::Shadow, &settings.ambientOcclusion, "AmbientOcclusionMenu", true,
+            [&] {
+                PropertyGrid grid("AmbientOcclusion");
+                bool edited = grid.Slider("Radius", settings.aoRadius, defaults.aoRadius, 0.1f, 4.0f, "%.2f m", false,
+                                          "World-space distance searched for occluders (GTAO, half resolution)");
+                edited |= grid.Slider("Power", settings.aoPower, defaults.aoPower, 0.5f, 4.0f, "%.2f", false,
+                                      "Exponent on the visibility; higher darkens occluded areas more");
+                edited |= grid.Bool("Specular occlusion", settings.specularOcclusion, defaults.specularOcclusion,
+                                    "Occludes probe and sky reflections by the bent-normal visibility cone");
+                return edited;
+            },
+            [&] {
+                settings.ambientOcclusion = defaults.ambientOcclusion;
+                settings.aoRadius = defaults.aoRadius;
+                settings.aoPower = defaults.aoPower;
+                settings.specularOcclusion = defaults.specularOcclusion;
+            });
+
+        // Screen-space reflections
+        changed |= Category("Screen-Space Reflections", Icon::Image, &settings.screenSpaceReflections, "SsrMenu", true,
+            [&] {
+                PropertyGrid grid("ScreenSpaceReflections");
+                bool edited = grid.Slider("Max roughness", settings.ssrMaxRoughness, defaults.ssrMaxRoughness, 0.05f, 1.0f,
+                                          "%.2f", false, "Rougher surfaces reflect probes and the sky only");
+                edited |= grid.Slider("Thickness", settings.ssrThickness, defaults.ssrThickness, 0.01f, 2.0f, "%.2f m", false,
+                                      "How far behind a surface a ray still counts as hitting it");
+                return edited;
+            },
+            [&] {
+                settings.screenSpaceReflections = defaults.screenSpaceReflections;
+                settings.ssrMaxRoughness = defaults.ssrMaxRoughness;
+                settings.ssrThickness = defaults.ssrThickness;
+            });
+
+        // Reflection probes
+        {
+            const widgets::SectionState section = widgets::SectionHeader("Reflection Probes", Icon::ReflectionProbe,
+                                                                         &settings.reflectionProbes, "ProbesMenu");
+            changed |= section.toggled;
+
+            if (ResetMenu("ProbesMenu"))
+            {
+                settings.reflectionProbes = defaults.reflectionProbes;
+                changed = true;
+            }
+
+            if (section.open)
+            {
+                ImGui::BeginDisabled(!settings.reflectionProbes);
+                {
+                    const RenderFrameStats& stats = context.renderer.GetFrameStats();
+                    PropertyGrid grid("ReflectionProbes");
+                    grid.ReadOnly("Captured", "%u (%u waiting)", stats.scene.reflectionProbes,
+                                  stats.scene.reflectionProbesPending);
+                    grid.ReadOnly("Resolution", "128 px, 16 probes max");
+                }
+
+                if (ImGui::Button((std::string(Icon::Refresh) + "  Recapture Probes").c_str()))
+                    context.renderer.RequestReflectionProbeRecapture();
+
+                widgets::Tooltip("Probes recapture by themselves when they move or the sun, lights or geometry change. "
+                                 "Add one with Create > Reflection Probe");
+                ImGui::EndDisabled();
             }
         }
 

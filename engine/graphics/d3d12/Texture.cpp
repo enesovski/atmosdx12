@@ -63,7 +63,7 @@ namespace atmos
         : device_(&device), desc_(desc), state_(GetInitialState(desc.usage))
     {
         ATMOS_ASSERT(desc.width > 0 && desc.height > 0, "Texture size must be positive");
-        ATMOS_ASSERT(!desc.cube || desc.arraySize == 6, "Cube maps have six slices");
+        ATMOS_ASSERT(!desc.cube || (desc.arraySize > 0 && desc.arraySize % 6 == 0), "Cube maps have six slices per cube");
 
         D3D12_HEAP_PROPERTIES heapProperties{};
         heapProperties.Type = D3D12_HEAP_TYPE_DEFAULT;
@@ -185,10 +185,16 @@ namespace atmos
             viewDesc.Format = GetShaderResourceFormat(desc_.format);
             viewDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
 
-            if (desc_.cube)
+            if (desc_.cube && desc_.arraySize == 6)
             {
                 viewDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
                 viewDesc.TextureCube.MipLevels = desc_.mipLevels;
+            }
+            else if (desc_.cube)
+            {
+                viewDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBEARRAY;
+                viewDesc.TextureCubeArray.MipLevels = desc_.mipLevels;
+                viewDesc.TextureCubeArray.NumCubes = desc_.arraySize / 6;
             }
             else if (isArray)
             {

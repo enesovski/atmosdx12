@@ -24,6 +24,7 @@
 #include <ImGuizmo.h>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <format>
 
@@ -106,6 +107,10 @@ namespace atmos::editor
             return imgui_->HandleMessage(window, message, wParam, lParam);
         });
 
+        // Automated runs neither change the recent-scene list nor save preferences.
+        if (!options.screenshotPath.empty())
+            automationScreenshot_ = std::filesystem::absolute(options.screenshotPath);
+
         const std::filesystem::path scene = FindStartupScene(options);
 
         if (scene.empty())
@@ -117,13 +122,54 @@ namespace atmos::editor
 
         if (options.dumpFrame)
             renderer_->RequestFrameDump();
+
+        if (options.camera)
+        {
+            camera_.SetPosition(options.camera->position);
+            camera_.SetRotation(options.camera->yawDegrees, options.camera->pitchDegrees);
+        }
+
+        if (!options.viewMode.empty())
+        {
+            auto normalize = [](std::string_view text) {
+                std::string result;
+
+                for (const char c : text)
+                {
+                    if (c != ' ' && c != '-' && c != '_')
+                        result += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                }
+
+                return result;
+            };
+
+            const auto modes = GetViewModes();
+            const auto found = std::ranges::find_if(modes, [&](const ViewMode& mode) {
+                return normalize(mode.name) == normalize(options.viewMode);
+            });
+
+            if (found != modes.end())
+                automationViewMode_ = found->debugView;
+            else
+                log::Warning("Unknown view mode: {}", options.viewMode);
+
+            // Interactive runs switch right away; screenshots first settle in Lit, so SSR has a lit image.
+            if (automationViewMode_ && options.screenshotPath.empty())
+                context_->viewport.viewMode = *automationViewMode_;
+        }
+
+        if (!automationScreenshot_.empty())
+            context_->fullscreenViewport = true;
     }
 
     EditorApp::~EditorApp()
     {
         window_.SetMessageHandler(nullptr);
         renderer_->WaitIdle();
-        prefs_.Save(paths_.prefsFile);
+
+        // Automated runs leave the user's editor state alone.
+        if (automationScreenshot_.empty())
+            prefs_.Save(paths_.prefsFile);
     }
 
     int EditorApp::Run()
@@ -180,6 +226,45 @@ namespace atmos::editor
         UpdateWindowTitle();
         Autosave(deltaSeconds);
         WatchShaders(deltaSeconds);
+        UpdateScreenshotAutomation();
+    }
+
+    // --screenshot: once nothing streams and no reflection probe waits for a capture, let TAA, exposure
+    // and the screen-space histories converge, save the image, then quit.
+    void EditorApp::UpdateScreenshotAutomation()
+    {
+        constexpr uint32_t SettleFrames = 150;
+
+        if (automationScreenshot_.empty())
+            return;
+
+        const AssetStats assets = assets_->GetStats();
+        const bool busy = assets.modelsLoading + assets.texturesLoading > 0 ||
+                          renderer_->GetFrameStats().scene.reflectionProbesPending > 0;
+        settledFrames_ = busy ? 0 : settledFrames_ + 1;
+
+        // Lit first: screen-space reflections reflect the last lit image, which debug views do not produce.
+        if (settledFrames_ == SettleFrames / 2 && automationViewMode_)
+            context_->viewport.viewMode = *automationViewMode_;
+
+        if (settledFrames_ == SettleFrames)
+        {
+            renderer_->RequestScreenshot(automationScreenshot_);
+
+            // GPU timings lag a couple of frames, so these are from the settled image.
+            const RenderFrameStats& stats = renderer_->GetFrameStats();
+            log::Info("GPU frame: {:.2f} ms at {}x{}", stats.gpuMilliseconds, stats.renderWidth, stats.renderHeight);
+
+            for (const RenderPassInfo& pass : stats.passes)
+            {
+                if (!pass.culled && pass.gpuMilliseconds >= 0.02f)
+                    log::Info("  {:7.3f} ms  {}", pass.gpuMilliseconds, ToUtf8(pass.name));
+            }
+        }
+        else if (settledFrames_ == SettleFrames + 2)
+        {
+            PostQuitMessage(0);
+        }
     }
 
     void EditorApp::UpdateAppearance()
@@ -545,7 +630,7 @@ namespace atmos::editor
 
         ApplySceneCamera();
 
-        if (path.extension() == ".json")
+        if (path.extension() == ".json" && automationScreenshot_.empty())
         {
             prefs_.AddRecentScene(path);
             prefs_.Save(paths_.prefsFile);

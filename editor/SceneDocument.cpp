@@ -146,6 +146,15 @@ namespace atmos::editor
         return id;
     }
 
+    EntityId SceneDocument::CreateReflectionProbe(const DirectX::XMFLOAT3& position)
+    {
+        const EntityId id = CreateEntity("Reflection Probe");
+        Entity& entity = scene_.GetEntity(id);
+        entity.transform.position = position;
+        entity.reflectionProbe = ReflectionProbeComponent{};
+        return id;
+    }
+
     EntityId SceneDocument::AddModel(const std::filesystem::path& path, const DirectX::XMFLOAT3& position)
     {
         const EntityId id = CreateEntity(ToUtf8(path.stem().wstring()));

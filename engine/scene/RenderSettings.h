@@ -13,11 +13,14 @@ namespace atmos
         Normals,
         Roughness,
         Metallic,
-        AmbientOcclusion,
+        AmbientOcclusion,  // min(material AO, GTAO)
         ShadowCascades,
         LightComplexity,
         MotionVectors,
         Exposure,      // luminance heat map after exposure, in stops around middle grey
+        DirectLighting,    // sun and local lights only
+        IndirectLighting,  // ambient and reflections only
+        Reflections,       // reflected radiance (SSR over probes over sky), before the BRDF scale
         Count,
     };
 
@@ -75,6 +78,24 @@ namespace atmos
         bool imageBasedLighting = true;
         float ambientIntensity = 1.0f;      // sky diffuse
         float reflectionIntensity = 1.0f;   // sky specular
+
+        // Ambient occlusion (GTAO)
+        bool ambientOcclusion = true;
+        float aoRadius = 1.0f;              // meters
+        float aoPower = 2.0f;               // visibility exponent; higher is darker
+        bool specularOcclusion = true;      // reflections occluded by the bent-normal visibility cone
+
+        // Screen-space reflections
+        bool screenSpaceReflections = true;
+        float ssrMaxRoughness = 1.0f;       // rougher surfaces use probes and sky only (Sponza's floor is ~0.9)
+        float ssrThickness = 0.25f;         // meters behind a surface that still count as a hit
+
+        // Reflection probes
+        bool reflectionProbes = true;
+
+        // Contact shadows
+        bool contactShadows = true;
+        float contactShadowLength = 0.3f;   // meters marched toward the light
 
         // Material quality
         bool specularAntiAliasing = true;   // roughness from normal variance (Tokuyoshi & Kaplanyan)

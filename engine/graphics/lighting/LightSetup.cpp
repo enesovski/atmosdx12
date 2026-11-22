@@ -281,6 +281,15 @@ namespace atmos
         constants.multiScatterEnabled = settings.multiScatterSpecular;
         constants.shadowFilter = static_cast<uint32_t>(settings.shadowFilter);
         constants.debugView = static_cast<uint32_t>(settings.debugView);
+
+        // Screen-space inputs are bound by the deferred pass; probes by ResolveLightingConstants.
+        constants.ambientOcclusionIndex = NoResource;
+        constants.reflectionIndex = NoResource;
+        constants.probeBufferIndex = NoResource;
+        constants.probeCubeArrayIndex = NoResource;
+        constants.contactShadowLength = settings.contactShadowLength;
+        constants.flags = (settings.ambientOcclusion && settings.specularOcclusion ? LightingFlags::SpecularOcclusion : 0u) |
+                          (settings.contactShadows ? LightingFlags::ContactShadows : 0u);
         return constants;
     }
 }

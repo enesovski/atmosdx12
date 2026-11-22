@@ -21,7 +21,9 @@ editor/ (AtmosEditor.lib)       the only code that uses ImGui (docking) and ImGu
 engine/ (AtmosEngine.lib)
    runtime/                     AssetManager (handles, async loading, GPU residency), RenderSceneBuilder
    graphics/                    Renderer, SceneRenderer, RenderScene, RenderView, GpuScene, Mesh, Material, Frustum
-   graphics/lighting/           LightSetup (lights, shadow views, cascades), SkyLight (IBL), LightingTypes
+   graphics/lighting/           LightSetup (lights, shadow views, cascades), SkyLight (IBL), ReflectionProbes,
+                                LightingTypes
+   graphics/screenspace/        DepthPyramid (Hi-Z), AmbientOcclusion (GTAO), ScreenSpaceReflections
    graphics/rendergraph/        RenderGraph, TransientResourcePool
    graphics/passes/             DepthPrepass, ShadowPass, GBufferPass, LightClusteringPass, DeferredLightingPass,
                                 SkyPass, TransparentPass, TonemapPass, EditorOverlayPass
@@ -34,7 +36,8 @@ engine/ (AtmosEngine.lib)
    shaders/                     HLSL, compiled at runtime by DXC:
                                   Common.hlsli    view constants, samplers, fullscreen helpers
                                   Scene/          draw/material loading, vertex processing, GBuffer encoding
-                                  Lighting/       BRDF, clusters, shadows, IBL, SurfaceLighting (shared lighting)
+                                  Lighting/       BRDF, clusters, shadows, IBL, AO, contact shadows, reflection
+                                                  probes, SurfaceLighting (shared lighting)
                                   Sky/            analytic sky model
                                   Passes/         one entry-point file per pass
 ```
@@ -53,6 +56,7 @@ engine/ (AtmosEngine.lib)
 
 - `Renderer`: `Render` (optionally into a viewport texture), `Resize`, `GetFrameStats` (per-pass GPU times,
   resources), `RequestFrameDump`, `RequestSkyLightRecapture`, `GetDevice`
+- `Renderer::RequestReflectionProbeRecapture`
 - `AssetManager`: `LoadModel`, `Update`, `GetModel`, `GetStats`
 - `Scene` (including structural edits) and its serializer
 - `RequestSceneAssets` and `BuildRenderScene`
@@ -80,6 +84,8 @@ EditorApp
 |       |-- GpuScene        per-frame DrawData + material buffers; per-view culled DrawLists
 |       |-- LightSetup      GPU light list, camera + shadow views (cascades, atlas tiles)
 |       |-- SkyLight        persistent sky cube, SH irradiance, prefiltered specular, BRDF LUT
+|       |-- ReflectionProbes  probe cube array (16 x GGX mips), capture cube, slot and capture scheduling
+|       |-- AmbientOcclusion, ScreenSpaceReflections   their history textures (and SSR's previous color)
 |       |-- view and light FrameStructuredBuffers (per frame slot)
 |       `-- passes          each owns its PipelineStates
 |-- AssetManager            ThreadPool, UploadQueue (copy queue), models, textures, fallbacks
@@ -190,12 +196,20 @@ LoadCookedTexture(path, kind)                   create Texture (all mips), recor
 Sky Light *         compute     Sky Light Capture, Irradiance SH, Specular mips, BRDF LUT   only when the sun moves
 Shadow Cascade 0-3  depth-write Sun Shadow Cascades (2048x2048 x 4 array, one slice per pass)
 Shadow Atlas        depth-write Shadow Atlas (4096x4096, 512x512 tiles)
+Light Clustering    compute     Cluster Light Counts / Indices (16x9x24 clusters)
+Probe * (x6 faces)  mixed       one dirty reflection probe per frame: Probe View (rebinds ViewConstants),
+                                Probe Depth/GBuffer/Lighting/Sky at 128x128, Face Copy; then Probe View
+                                Restore, Probe Mip 1-7, Probe Prefilter Mip 0-5 into Reflection Probes
 Depth Prepass       depth-write Scene Depth                                     4 PSOs: opaque/masked x culling
 GBuffer             depth-read (EQUAL) -> GBuffer A/B/C, Scene Color (cleared, emissive written)
-Light Clustering    compute     Cluster Light Counts / Indices (16x9x24 clusters)
-Deferred Lighting   compute     reads depth, GBuffer, shadows, clusters, IBL; adds to Scene Color (UAV)
+GTAO, Denoise, Temporal  compute  half resolution: AO + bent normal -> GTAO History        when AO is on
+Hi-Z Mip 0-7        compute     closest/farthest depth pyramid (RG32F, 128-aligned)          when SSR is on
+SSR Trace, Resolve, Temporal  compute  half-res rays, full-res reuse -> SSR History        when SSR is on
+Deferred Lighting   compute     reads depth, GBuffer, shadows, clusters, IBL, probes, GTAO, SSR; adds to
+                                Scene Color (UAV)
 Sky                 depth-read  Scene Color (load)
 Transparent         depth-read  Scene Color (alpha blend, forward, same lighting); culled when empty
+SSR Color Copy      copy        Scene Color -> SSR Previous Color (lit views only)
 Temporal AA         compute     Scene Color + Depth + Velocity + history -> history (output size)
 Exposure Histogram  compute     256 log2-luminance bins          Exposure Adapt: persistent exposure buffer
 Bloom Down/Up 0-5   compute     half-size chain, additive upsamples
@@ -250,7 +264,10 @@ graph.AddPass(L"Sky",
   `TransientResourcePool`, matched by size, format, usage and clear values (buffers: size, stride, usage). Resize needs no code: next frame asks for the new size, and old
   textures age out.
 - **Execution order** is declaration order. State tracking stays in `Texture` and `CommandContext`; the graph only
-  decides *when* to transition.
+  decides *when* to transition. It flushes the pass's barriers before its execute callback, so passes that record
+  through the native command list (the ImGui overlay) see their declared states.
+- **Rebinding the view.** A pass with side effects may rebind `ViewConstants` (b1) for the passes after it;
+  reflection-probe captures bracket their face passes this way, relying on declaration order.
 
 ## Geometry and materials
 
@@ -305,8 +322,12 @@ graph.AddPass(L"Sky",
   | Scene Color | RGBA16F | emissive, then lighting is added |
 
 - **BRDF:** GGX distribution, height-correlated Smith visibility, Schlick Fresnel, Lambert diffuse
-  (`Lighting/BRDF.hlsli`). `Lighting/SurfaceLighting.hlsli` sums sun + clustered local lights + IBL. It is the only
-  lighting code: the deferred and transparent passes both call `EvaluateLighting`.
+  (`Lighting/BRDF.hlsli`). `Lighting/SurfaceLighting.hlsli` is the only lighting code, used by deferred lighting,
+  transparents and probe captures:
+  - `EvaluateDirectLighting`: sun + clustered local lights, shadow maps, optional contact shadows
+  - `EvaluateIndirectLighting`: sky irradiance (along the GTAO bent normal, multi-bounce AO) and specular from
+    SSR over probes over sky (specular occlusion on the probe/sky part)
+  - `EvaluateLighting`: both, without screen-space inputs (transparents)
 - **Units.** Sun intensity is illuminance; light intensity is luminous intensity with inverse-square falloff windowed
   to zero at `range`. The visible sun disk uses intensity / pi, so a lit white surface matches the sky's scale.
 - **Clustered lights.** A 16x9 screen grid x 24 logarithmic depth slices (0.1-500 m). `LightClustering.hlsl` runs
@@ -319,10 +340,27 @@ graph.AddPass(L"Sky",
   as 90-degree frusta). The shadowed lights nearest the camera get tiles first.
 - **IBL** (`SkyLight`). When the sun direction changes, the sky is captured into a 64x64 cube, projected to SH9
   (pre-convolved for diffuse) and GGX-prefiltered into a 128x128 cube with 6 mips. A split-sum BRDF LUT is built once.
+- **Screen-space lighting** (`graphics/screenspace/`, docs/phase-6-plan.md):
+  - **Hi-Z** (`DepthPyramid`): RG32F closest/farthest depth, 8 mips on a 128-aligned size, so mips halve exactly.
+  - **GTAO** (`AmbientOcclusion`): half resolution, 2 slices x 6 steps per side, world-space bent normal; 4x4
+    denoise and temporal history; deferred lighting upsamples it bilaterally. Applied as `min(material AO, GTAO)`.
+  - **SSR** (`ScreenSpaceReflections`): GGX VNDF rays at half resolution traced through the Hi-Z, BRDF-weighted
+    reuse of 4 rays per pixel, temporal history. Radiance is the last lit frame's scene color, reprojected with
+    the camera it was rendered with.
+  - **Contact shadows** (`Lighting/ContactShadows.hlsli`): a 12-step screen-space march toward the sun and
+    shadow-casting local lights, inside deferred lighting.
+- **Reflection probes** (`ReflectionProbes`): `ReflectionProbeComponent` entities with an axis-aligned box
+  (influence + parallax). A dirty probe captures with the camera's own passes (one per frame, never while assets
+  load): `LightingFlags::ProbeCapture` makes lighting loop over all lights, pick cascades by bounds and use only sky
+  ambient. Faces go into a capture cube, then GGX prefiltering (filtered importance sampling) into a 16-probe cube
+  array. Shading walks probes smallest first, box-projects the reflection vector and leaves the remaining weight
+  to the sky.
 - **`LightingConstants`** (b2, mirrored in `Lighting/LightingCommon.hlsli`) carry every index and parameter the
   lighting code needs, so the deferred and transparent passes bind the same block.
-- **Debug views** (`RenderSettings::debugView`): base color, normals, roughness, metallic, AO, shadow cascades and
-  the light-count heat map. The deferred pass writes them, and tonemapping passes them through.
+- **Debug views** (`RenderSettings::debugView`): base color, normals, roughness, metallic, AO (material x GTAO),
+  shadow cascades and the light-count heat map are raw values the deferred pass writes and tonemapping passes
+  through. Lighting Only, Direct Lighting, Indirect Lighting and Reflections are lit and go through exposure and
+  the display transform.
 
 ## Binding model (bindless)
 
@@ -397,6 +435,10 @@ There is one root signature for every pipeline (`BindlessRootSignature.h`):
 | Sun shadows | 4 stable CSM, PCF | Virtual shadow maps; ray tracing | Unreal 5 VSM; Unity and HDRP CSM |
 | Local shadows | One depth atlas, a tile per face | Cube-map arrays | HDRP and Unreal atlases |
 | Ambient | Sky IBL: SH9 + prefiltered cube + BRDF LUT | Constant ambient; probes | Unity SH ambient, Unreal sky light |
+| Ambient occlusion | GTAO, half resolution, bent normals, temporal | SSAO, HBAO+ | Unreal, XeGTAO, Call of Duty |
+| Screen-space reflections | Stochastic SSR through a Hi-Z, ray reuse, temporal | Linear march; cone tracing | Frostbite, Unreal, FidelityFX SSSR |
+| Local reflections | Box probes captured by the full renderer, blended smallest first | Baked probes; planar reflections | Unity realtime probes, HDRP, Unreal box captures |
+| Contact shadows | Screen-space march in deferred lighting | Ray-traced shadows (Phase 7) | Unreal, HDRP |
 | Transparency | Forward pass, back to front, shared lighting code | Order-independent transparency | Most engines, including Unreal and HDRP |
 | Scene files | JSON, paths relative to the file | YAML (Unity), binary packages (Unreal), USD | |
 
@@ -405,8 +447,11 @@ There is one root signature for every pipeline (`BindlessRootSignature.h`):
 - TAA is the only upscaler (no FSR/DLSS yet); grading is analytic (no LUT); hot reload rebuilds the whole scene
   renderer, resetting TAA history, exposure and the sky capture.
 
-- Shadow maps are re-rendered every frame (no static caching); no contact shadows or soft penumbrae.
-- IBL comes from the analytic sky only: no reflection or irradiance probes, no specular occlusion.
+- Shadow maps are re-rendered every frame (no static caching); no soft penumbrae.
+- Diffuse ambient is the sky's SH everywhere (GTAO only darkens it locally); reflection probes give specular only.
+  Probes are axis-aligned, at most 16, captured without screen-space effects and sun-shadowed only inside the
+  camera's cascades.
+- SSR reflects only what is on screen and in the depth buffer; transparents get probes and sky but no SSR or GTAO.
 - Transparents are sorted per draw, not per triangle; one blend mode (alpha), no refraction.
 - At most 1,024 lights per frame and 128 per cluster; extra lights in a full cluster are dropped.
 - Textures embedded in `.glb` buffers or data URIs are not loaded yet; they fall back to white.

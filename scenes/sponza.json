@@ -181,6 +181,105 @@
         1.0,
         1.0
       ]
+    },
+    {
+      "name": "Atrium Probe",
+      "parent": -1,
+      "position": [
+        0.0,
+        1.6,
+        0.0
+      ],
+      "reflectionProbe": {
+        "blendDistance": 1.0,
+        "boxOffset": [
+          0.0,
+          3.9,
+          0.0
+        ],
+        "extents": [
+          11.0,
+          5.5,
+          3.6
+        ],
+        "intensity": 1.0
+      },
+      "rotationDegrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Arcade North Probe",
+      "parent": -1,
+      "position": [
+        0.0,
+        1.6,
+        5.2
+      ],
+      "reflectionProbe": {
+        "blendDistance": 0.6,
+        "boxOffset": [
+          0.0,
+          1.4,
+          0.4
+        ],
+        "extents": [
+          12.5,
+          3.0,
+          1.9
+        ],
+        "intensity": 1.0
+      },
+      "rotationDegrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Arcade South Probe",
+      "parent": -1,
+      "position": [
+        0.0,
+        1.6,
+        -5.2
+      ],
+      "reflectionProbe": {
+        "blendDistance": 0.6,
+        "boxOffset": [
+          0.0,
+          1.4,
+          -0.4
+        ],
+        "extents": [
+          12.5,
+          3.0,
+          1.9
+        ],
+        "intensity": 1.0
+      },
+      "rotationDegrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
     }
   ],
   "environment": {

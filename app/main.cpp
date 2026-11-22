@@ -12,6 +12,9 @@ namespace
     // --dump-frame       log the first frame's render graph and culling stats
     // --gpu-validation   D3D12 GPU-based validation (slow)
     // --spawn-lights N   add N random point lights to the scene
+    // --screenshot file  render until streaming and probe captures settle, save a PNG, exit
+    // --view mode        start in a view mode, e.g. "Reflections" or "Ambient Occlusion"
+    // --camera x,y,z,yaw,pitch   start camera (meters, degrees)
     atmos::editor::EditorOptions ParseCommandLine(int argc, char* argv[])
     {
         atmos::editor::EditorOptions options;
@@ -28,6 +31,26 @@ namespace
                 options.scenePath = argv[++i];
             else if (argument == "--spawn-lights" && i + 1 < argc)
                 options.spawnLights = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
+            else if (argument == "--screenshot" && i + 1 < argc)
+                options.screenshotPath = argv[++i];
+            else if (argument == "--view" && i + 1 < argc)
+                options.viewMode = argv[++i];
+            else if (argument == "--camera" && i + 1 < argc)
+            {
+                atmos::SceneCamera camera;
+                float* values[] = { &camera.position.x, &camera.position.y, &camera.position.z, &camera.yawDegrees,
+                                    &camera.pitchDegrees };
+                const char* cursor = argv[++i];
+
+                for (float* value : values)
+                {
+                    char* end = nullptr;
+                    *value = std::strtof(cursor, &end);
+                    cursor = *end == ',' ? end + 1 : end;
+                }
+
+                options.camera = camera;
+            }
             else
                 atmos::log::Warning("Unknown argument: {}", argument);
         }

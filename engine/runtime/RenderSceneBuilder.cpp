@@ -43,6 +43,11 @@ namespace atmos
         out.settings = scene.renderSettings;
         out.meshInstances.clear();
         out.lights.clear();
+        out.reflectionProbes.clear();
+
+        const AssetStats stats = assets.GetStats();
+        out.assetRevision = stats.modelsReady + stats.modelsFailed + stats.texturesReady + stats.texturesFailed;
+        out.assetsLoading = stats.modelsLoading + stats.texturesLoading > 0;
 
         const std::vector<XMFLOAT4X4> worldMatrices = scene.ComputeWorldMatrices();
         const std::vector<bool> active = scene.ComputeActiveInHierarchy();
@@ -55,6 +60,21 @@ namespace atmos
 
             if (entities[i].light)
                 AddLight(*entities[i].light, worldMatrices[i], out);
+
+            if (entities[i].reflectionProbe)
+            {
+                const ReflectionProbeComponent& probe = *entities[i].reflectionProbe;
+                const XMFLOAT3 position{ worldMatrices[i]._41, worldMatrices[i]._42, worldMatrices[i]._43 };
+                out.reflectionProbes.push_back({
+                    .entity = static_cast<uint32_t>(i),
+                    .position = position,
+                    .boxCenter = { position.x + probe.boxOffset.x, position.y + probe.boxOffset.y,
+                                   position.z + probe.boxOffset.z },
+                    .extents = probe.extents,
+                    .blendDistance = probe.blendDistance,
+                    .intensity = probe.intensity,
+                });
+            }
 
             if (!entities[i].model)
                 continue;

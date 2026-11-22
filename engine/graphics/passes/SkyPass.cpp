@@ -37,13 +37,13 @@ namespace atmos
     {
     }
 
-    void SkyPass::AddToGraph(RenderGraph& graph, const SkyEnvironment& sky, RGTexture depth,
-                             RGTexture sceneColor) const
+    void SkyPass::AddToGraph(RenderGraph& graph, const SkyEnvironment& sky, RGTexture depth, RGTexture sceneColor,
+                             bool sunDisk, const wchar_t* name) const
     {
         // The sun's intensity is an illuminance; the disk is drawn as radiance (divide by PI).
-        const SkyConstants constants{ sky.GetSunDirection(), sky.sunIntensity / DirectX::XM_PI };
+        const SkyConstants constants{ sky.GetSunDirection(), sunDisk ? sky.sunIntensity / DirectX::XM_PI : 0.0f };
 
-        graph.AddPass(L"Sky",
+        graph.AddPass(name,
             [&](RGBuilder& builder) {
                 builder.ReadDepth(depth);
                 builder.WriteColor(sceneColor, LoadOp::Load);

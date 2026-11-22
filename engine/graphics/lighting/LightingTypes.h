@@ -22,6 +22,15 @@ namespace atmos
     }
 
     inline constexpr uint32_t NoShadowView = UINT32_MAX;
+    inline constexpr uint32_t NoResource = UINT32_MAX;  // an unbound bindless index in LightingConstants
+
+    // Bits of LightingConstants::flags; mirrored in shaders/Lighting/LightingCommon.hlsli.
+    namespace LightingFlags
+    {
+        inline constexpr uint32_t SpecularOcclusion = 1u << 0;
+        inline constexpr uint32_t ContactShadows = 1u << 1;
+        inline constexpr uint32_t ProbeCapture = 1u << 2;  // all lights, cascades by bounds, sky-only ambient
+    }
 
     // Mirrors LightData in shaders/Lighting/LightingCommon.hlsli.
     struct LightGpuData
@@ -83,9 +92,19 @@ namespace atmos
         uint32_t shadowFilter;
         float reflectionIntensity;
         uint32_t multiScatterEnabled;
+
+        uint32_t ambientOcclusionIndex;  // half-resolution GTAO (bent normal, AO), or NoResource
+        uint32_t reflectionIndex;        // SSR (radiance, confidence), or NoResource
+        uint32_t probeBufferIndex;
+        uint32_t probeCount;
+
+        uint32_t probeCubeArrayIndex;
+        uint32_t flags;                  // LightingFlags
+        float contactShadowLength;
+        uint32_t padding;
     };
 
-    static_assert(sizeof(LightingConstants) == 176);
+    static_assert(sizeof(LightingConstants) == 208);
     static_assert(offsetof(LightingConstants, cascadeSplits) == 96);
     static_assert(offsetof(LightingConstants, irradianceSHIndex) == 144);
 
@@ -98,6 +117,14 @@ namespace atmos
         uint32_t specularMipCount = 1;
     };
 
+    // Reflection-probe outputs read by every lit pass (graphics/lighting/ReflectionProbes.h).
+    struct ReflectionProbeResources
+    {
+        RGTexture cubeArray;                    // GGX-prefiltered, SkyLight::SpecularMipCount mips
+        uint32_t probeBufferIndex = NoResource; // ReflectionProbeGpuData (frame buffer), sorted smallest first
+        uint32_t probeCount = 0;
+    };
+
     // Graph resources a lit pass reads; invalid handles mean the feature is off this frame.
     struct LightingResources
     {
@@ -106,6 +133,7 @@ namespace atmos
         RGBuffer clusterLightCounts;
         RGBuffer clusterLightIndices;
         SkyLightResources skyLight;
+        ReflectionProbeResources reflectionProbes;
     };
 
     // Declares the reads of every valid lighting resource for a lit pass.

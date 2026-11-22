@@ -7,6 +7,9 @@ namespace atmos::editor
         constexpr ViewMode Modes[] = {
             { "Lit", "Lighting", DebugView::Lit },
             { "Lighting Only", "Lighting", DebugView::LightingOnly },
+            { "Direct Lighting", "Lighting", DebugView::DirectLighting },
+            { "Indirect Lighting", "Lighting", DebugView::IndirectLighting },
+            { "Reflections", "Lighting", DebugView::Reflections },
             { "Base Color", "Buffer Visualization", DebugView::BaseColor },
             { "World Normal", "Buffer Visualization", DebugView::Normals },
             { "Roughness", "Buffer Visualization", DebugView::Roughness },

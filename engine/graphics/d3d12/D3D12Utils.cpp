@@ -39,6 +39,9 @@ namespace atmos
             case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB: return "RGBA8 sRGB";
             case DXGI_FORMAT_R10G10B10A2_UNORM:   return "RGB10A2";
             case DXGI_FORMAT_R16G16B16A16_FLOAT:  return "RGBA16F";
+            case DXGI_FORMAT_R16G16B16A16_UNORM:  return "RGBA16";
+            case DXGI_FORMAT_R32G32_FLOAT:        return "RG32F";
+            case DXGI_FORMAT_R16_FLOAT:           return "R16F";
             case DXGI_FORMAT_R16G16_FLOAT:        return "RG16F";
             case DXGI_FORMAT_R32_FLOAT:           return "R32F";
             case DXGI_FORMAT_R8_UNORM:            return "R8";

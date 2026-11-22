@@ -87,4 +87,42 @@ float Luminance(float3 color)
     return dot(color, float3(0.2126, 0.7152, 0.0722));
 }
 
+// View-space distance along the camera axis for a device depth (reverse-Z infinite: depth = near / z).
+float GetLinearDepth(float deviceDepth)
+{
+    return View.projection._43 / max(deviceDepth, 1e-7);
+}
+
+// View-space position (+z forward, +y up) from a screen UV and device depth, using the jittered
+// projection that produced the depth buffer.
+float3 ReconstructViewPosition(float2 uv, float deviceDepth)
+{
+    float z = GetLinearDepth(deviceDepth);
+    float2 ndc = UvToNdc(uv);
+    return float3((ndc.x - View.projection._31) * z / View.projection._11,
+                  (ndc.y - View.projection._32) * z / View.projection._22, z);
+}
+
+float3 WorldToViewDirection(float3 direction)
+{
+    return mul(direction, (float3x3)View.view);
+}
+
+float3 ViewToWorldDirection(float3 direction)
+{
+    return mul((float3x3)View.view, direction);  // the inverse of a rotation is its transpose
+}
+
+// Interleaved gradient noise (Jimenez 2014): cheap per-pixel noise that TAA resolves well.
+float InterleavedGradientNoise(float2 pixel)
+{
+    return frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
+}
+
+// Same, but a different pattern every frame (Unreal's temporal variant).
+float InterleavedGradientNoise(float2 pixel, uint frame)
+{
+    return InterleavedGradientNoise(pixel + 5.588238 * (frame % 64));
+}
+
 #endif

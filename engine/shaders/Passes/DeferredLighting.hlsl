@@ -1,8 +1,10 @@
 #include "Lighting/SurfaceLighting.hlsli"
 #include "Scene/GBuffer.hlsli"
 
-// Lights every GBuffer pixel: sun with cascaded shadows, clustered local lights, sky lighting.
-// Adds into scene color, which already holds emissive; sky pixels (depth 0) are left untouched.
+// Lights every GBuffer pixel: direct light (sun with cascaded shadows, clustered local lights, contact
+// shadows) plus indirect light (sky irradiance with GTAO, SSR over probes over sky). Adds into scene
+// color, which already holds emissive; sky pixels (depth 0) are left untouched. Probe captures run
+// this pass too, with LightingFlagProbeCapture and no screen-space inputs.
 
 // Mirrors DeferredLightingConstants in DeferredLightingPass.cpp.
 struct DeferredLightingConstants
@@ -32,7 +34,79 @@ float3 VisualizeMotion(float2 velocityUv)
     return rgb * saturate(length(pixels) / 16.0);
 }
 
-float3 GetDebugColor(GBufferData gbuffer, Surface surface, float2 pixel, float viewDepth)
+// Half-resolution GTAO (world bent normal, AO) at a full-resolution pixel: the 2x2 nearest
+// half-resolution texels (each sampled at full pixel 2i) with bilinear weights times depth similarity,
+// so occlusion does not bleed across depth edges.
+float4 UpsampleAmbientOcclusion(Texture2D<float> depthTexture, uint2 pixel, float linearDepth)
+{
+    Texture2D<float4> ambientOcclusion = ResourceDescriptorHeap[Lighting.ambientOcclusionIndex];
+    uint2 halfSize;
+    ambientOcclusion.GetDimensions(halfSize.x, halfSize.y);
+    int2 fullMax = int2(View.viewportSize) - 1;
+
+    float2 position = pixel * 0.5;
+    int2 base = int2(floor(position));
+    float2 f = position - base;
+
+    float4 sum = 0.0;
+    float weightSum = 0.0;
+    float4 nearest = float4(0.0, 0.0, 1.0, 1.0);
+    float nearestDelta = 1e30;
+
+    [unroll]
+    for (uint i = 0; i < 4; ++i)
+    {
+        int2 offset = int2(i & 1, i >> 1);
+        int2 texel = clamp(base + offset, 0, int2(halfSize) - 1);
+        float4 value = ambientOcclusion[texel];
+        float sampleDepth = GetLinearDepth(depthTexture[min(texel * 2, fullMax)]);
+        float delta = abs(sampleDepth - linearDepth) / linearDepth;
+
+        float2 bilinear = lerp(1.0 - f, f, float2(offset));
+        float weight = bilinear.x * bilinear.y * exp2(-delta * 100.0);
+        sum += value * weight;
+        weightSum += weight;
+
+        if (delta < nearestDelta)
+        {
+            nearestDelta = delta;
+            nearest = value;
+        }
+    }
+
+    float4 result = weightSum > 1e-4 ? sum / weightSum : nearest;
+    result.xyz = normalize(result.xyz + 1e-5);
+    return result;
+}
+
+IndirectInputs LoadIndirectInputs(Surface surface, Texture2D<float> depthTexture, uint2 pixel, float linearDepth)
+{
+    IndirectInputs inputs = MakeIndirectInputs(surface);
+
+    if (Lighting.ambientOcclusionIndex != NoResource)
+    {
+        float4 ambientOcclusion = UpsampleAmbientOcclusion(depthTexture, pixel, linearDepth);
+        inputs.hasScreenSpaceAO = true;
+        inputs.bentNormal = ambientOcclusion.xyz;
+        inputs.ambientOcclusion = ambientOcclusion.w;
+
+        // A bent normal facing away from the shading normal (thin geometry, normal maps) is not trustworthy.
+        if (dot(inputs.bentNormal, surface.normal) < 0.0)
+            inputs.bentNormal = surface.normal;
+    }
+
+    if (Lighting.reflectionIndex != NoResource)
+    {
+        Texture2D<float4> reflections = ResourceDescriptorHeap[Lighting.reflectionIndex];
+        float4 reflection = reflections[pixel];
+        inputs.ssrRadiance = reflection.rgb;
+        inputs.ssrConfidence = saturate(reflection.a);
+    }
+
+    return inputs;
+}
+
+float3 GetDebugColor(GBufferData gbuffer, Surface surface, IndirectInputs inputs, float2 pixel, float viewDepth)
 {
     switch (Lighting.debugView)
     {
@@ -45,7 +119,7 @@ float3 GetDebugColor(GBufferData gbuffer, Surface surface, float2 pixel, float v
         case DebugViewNormals:          return gbuffer.normal * 0.5 + 0.5;
         case DebugViewRoughness:        return gbuffer.roughness;
         case DebugViewMetallic:         return gbuffer.metallic;
-        case DebugViewAmbientOcclusion: return gbuffer.occlusion;
+        case DebugViewAmbientOcclusion: return min(gbuffer.occlusion, inputs.ambientOcclusion);
         case DebugViewShadowCascades:
         {
             static const float3 cascadeColors[4] = { float3(1, 0.3, 0.3), float3(0.3, 1, 0.3), float3(0.3, 0.3, 1), float3(1, 1, 0.3) };
@@ -61,6 +135,14 @@ float3 GetDebugColor(GBufferData gbuffer, Surface surface, float2 pixel, float v
         default:
             return 0.0;
     }
+}
+
+// Views that are lit (so they go through exposure and the display transform) rather than raw values.
+bool IsLitView(uint debugView)
+{
+    return debugView == DebugViewLit || debugView == DebugViewLightingOnly || debugView == DebugViewExposure ||
+           debugView == DebugViewDirectLighting || debugView == DebugViewIndirectLighting ||
+           debugView == DebugViewReflections;
 }
 
 [numthreads(8, 8, 1)]
@@ -86,25 +168,42 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     RWTexture2D<float4> sceneColor = ResourceDescriptorHeap[Constants.sceneColorUav];
 
     // Lighting Only: mid-grey dielectric albedo and no emissive, as in Unreal's view mode.
-    if (Lighting.debugView == DebugViewLightingOnly)
-    {
-        Surface grey = MakeSurface(worldPosition, gbuffer.normal, 0.5, 0.0, gbuffer.roughness, gbuffer.occlusion);
-        sceneColor[id.xy] = float4(EvaluateLighting(grey, pixel, viewDepth), 1.0);
-        return;
-    }
+    bool lightingOnly = Lighting.debugView == DebugViewLightingOnly;
+    float3 baseColor = lightingOnly ? 0.5 : gbuffer.baseColor;
+    float metallic = lightingOnly ? 0.0 : gbuffer.metallic;
+    Surface surface = MakeSurface(worldPosition, gbuffer.normal, baseColor, metallic, gbuffer.roughness, gbuffer.occlusion);
+    IndirectInputs inputs = LoadIndirectInputs(surface, depthTexture, id.xy, GetLinearDepth(depth));
 
-    Surface surface = MakeSurface(worldPosition, gbuffer.normal, gbuffer.baseColor, gbuffer.metallic, gbuffer.roughness,
-                                  gbuffer.occlusion);
-
-    // The exposure view is lit; tonemapping colors it.
-    if (Lighting.debugView != DebugViewLit && Lighting.debugView != DebugViewExposure)
+    if (!IsLitView(Lighting.debugView))
     {
-        sceneColor[id.xy] = float4(GetDebugColor(gbuffer, surface, pixel, viewDepth), 1.0);
+        sceneColor[id.xy] = float4(GetDebugColor(gbuffer, surface, inputs, pixel, viewDepth), 1.0);
         return;
     }
 
     if (gbuffer.shadingModel == ShadingModelUnlit)
         return;
 
-    sceneColor[id.xy] += float4(EvaluateLighting(surface, pixel, viewDepth), 0.0);
+    ContactShadowInputs contact = NoContactShadows();
+
+    if (Lighting.flags & LightingFlagContactShadows)
+    {
+        contact.enabled = true;
+        contact.depthIndex = Constants.depthIndex;
+        contact.noise = InterleavedGradientNoise(pixel, View.frameNumber);
+        contact.length = Lighting.contactShadowLength;
+    }
+
+    float3 direct = EvaluateDirectLighting(surface, pixel, viewDepth, contact);
+    IndirectLighting indirect = EvaluateIndirectLighting(surface, inputs);
+
+    switch (Lighting.debugView)
+    {
+        case DebugViewLightingOnly:     sceneColor[id.xy] = float4(direct + indirect.diffuse + indirect.specular, 1.0); return;
+        case DebugViewDirectLighting:   sceneColor[id.xy] = float4(direct, 1.0); return;
+        case DebugViewIndirectLighting: sceneColor[id.xy] = float4(indirect.diffuse + indirect.specular, 1.0); return;
+        case DebugViewReflections:      sceneColor[id.xy] = float4(indirect.reflectedRadiance, 1.0); return;
+        default:                        break;
+    }
+
+    sceneColor[id.xy] += float4(direct + indirect.diffuse + indirect.specular, 0.0);
 }

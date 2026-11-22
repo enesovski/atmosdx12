@@ -23,6 +23,9 @@ namespace atmos::editor
             if (entity.light)
                 return entity.light->type == LightType::Spot ? Icon::SpotLight : Icon::PointLight;
 
+            if (entity.reflectionProbe && !entity.model)
+                return Icon::ReflectionProbe;
+
             return entity.model ? Icon::Model : Icon::Entity;
         }
 
@@ -358,6 +361,9 @@ namespace atmos::editor
 
         if (ImGui::MenuItem((std::string(Icon::SpotLight) + "  Spot Light").c_str()))
             create([position](EditorContext& c) { return c.document.CreateSpotLight(position); });
+
+        if (ImGui::MenuItem((std::string(Icon::ReflectionProbe) + "  Reflection Probe").c_str()))
+            create([position](EditorContext& c) { return c.document.CreateReflectionProbe(position); });
 
         ImGui::Separator();
 

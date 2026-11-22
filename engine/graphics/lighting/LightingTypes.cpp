@@ -15,6 +15,9 @@ namespace atmos
         builder.ReadBuffer(resources.skyLight.irradianceSH);
         builder.ReadTexture(resources.skyLight.specularCube);
         builder.ReadTexture(resources.skyLight.brdfLut);
+
+        if (resources.reflectionProbes.probeCount > 0)
+            builder.ReadTexture(resources.reflectionProbes.cubeArray);
     }
 
     LightingConstants ResolveLightingConstants(const RGContext& context, const LightingResources& resources,
@@ -36,6 +39,19 @@ namespace atmos
             constants.shadowAtlasIndex = context.GetTexture(resources.shadowAtlas).GetSrvIndex();
         else
             constants.localShadowsEnabled = 0;
+
+        if (resources.reflectionProbes.probeCount > 0)
+        {
+            constants.probeBufferIndex = resources.reflectionProbes.probeBufferIndex;
+            constants.probeCubeArrayIndex = context.GetTexture(resources.reflectionProbes.cubeArray).GetSrvIndex();
+            constants.probeCount = resources.reflectionProbes.probeCount;
+        }
+        else
+        {
+            constants.probeBufferIndex = NoResource;
+            constants.probeCubeArrayIndex = NoResource;
+            constants.probeCount = 0;
+        }
 
         return constants;
     }

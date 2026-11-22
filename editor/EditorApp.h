@@ -46,6 +46,11 @@ namespace atmos::editor
         std::filesystem::path scenePath;  // .json scene or a .gltf/.glb; empty: last scene, then scenes/sponza.json
         bool dumpFrame = false;
         uint32_t spawnLights = 0;         // extra random point lights, for stress tests
+
+        // Automation (A/B captures, regression shots)
+        std::filesystem::path screenshotPath;  // save one settled frame (fullscreen viewport) there, then exit
+        std::string viewMode;                  // a view-mode name, e.g. "Reflections" (case and spaces ignored)
+        std::optional<SceneCamera> camera;     // overrides the scene's start camera
     };
 
     // The editor application: window, renderer, assets, the open scene and the editor shell
@@ -95,6 +100,7 @@ namespace atmos::editor
         void Autosave(float deltaSeconds);
         void WatchShaders(float deltaSeconds);
         void TakeScreenshot();
+        void UpdateScreenshotAutomation();
 
         std::filesystem::path FindStartupScene(const EditorOptions& options) const;
 
@@ -137,5 +143,8 @@ namespace atmos::editor
         std::filesystem::file_time_type shaderWriteTime_{};
         std::wstring windowTitle_;
         bool windowShown_ = false;
+        std::filesystem::path automationScreenshot_;  // --screenshot
+        std::optional<DebugView> automationViewMode_;  // --view
+        uint32_t settledFrames_ = 0;
     };
 }

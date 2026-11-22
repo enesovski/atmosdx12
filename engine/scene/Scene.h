@@ -56,6 +56,19 @@ namespace atmos
         bool castsShadows = false;
     };
 
+    // A box reflection probe (Unity's reflection probe, Unreal's box reflection capture), captured at
+    // the entity's world position. The axis-aligned box (center = position + boxOffset, half size
+    // extents) is both where the probe applies and what its reflections are parallax-corrected
+    // against; rotation and scale are ignored. The offset lets the capture point sit at eye height
+    // while the box reaches down to the floor.
+    struct ReflectionProbeComponent
+    {
+        DirectX::XMFLOAT3 extents{ 4.0f, 3.0f, 4.0f };  // half size, meters
+        DirectX::XMFLOAT3 boxOffset{ 0.0f, 1.5f, 0.0f }; // box center relative to the capture point
+        float blendDistance = 1.0f;                     // fades in over this distance inside the box
+        float intensity = 1.0f;
+    };
+
     struct Entity
     {
         std::string name;
@@ -64,6 +77,7 @@ namespace atmos
         bool active = true;  // inactive entities and their children are not rendered
         std::optional<ModelComponent> model;
         std::optional<LightComponent> light;
+        std::optional<ReflectionProbeComponent> reflectionProbe;
     };
 
     struct SceneEnvironment

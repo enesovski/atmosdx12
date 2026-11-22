@@ -7,6 +7,7 @@
 #include "widgets/Widgets.h"
 
 #include "core/StringUtils.h"
+#include "graphics/Renderer.h"
 #include "graphics/Material.h"
 #include "graphics/Mesh.h"
 #include "runtime/AssetManager.h"
@@ -55,6 +56,9 @@ namespace atmos::editor
         {
             if (entity.light)
                 return entity.light->type == LightType::Spot ? Icon::SpotLight : Icon::PointLight;
+
+            if (entity.reflectionProbe && !entity.model)
+                return Icon::ReflectionProbe;
 
             return entity.model ? Icon::Model : Icon::Entity;
         }
@@ -136,6 +140,9 @@ namespace atmos::editor
 
         if (entity.light)
             DrawLight(context, entity);
+
+        if (entity.reflectionProbe)
+            DrawReflectionProbe(context, entity);
 
         if (entity.model)
             DrawModel(context, entity);
@@ -379,6 +386,53 @@ namespace atmos::editor
         ImGui::TreePop();
     }
 
+    void InspectorPanel::DrawReflectionProbe(EditorContext& context, Entity& entity)
+    {
+        const bool open = widgets::SectionHeader("Reflection Probe", Icon::ReflectionProbe, nullptr, "ReflectionProbeMenu").open;
+
+        if (ImGui::BeginPopup("ReflectionProbeMenu"))
+        {
+            if (ImGui::MenuItem("Remove Component"))
+            {
+                entity.reflectionProbe.reset();
+                context.document.MarkEdited("Remove Reflection Probe");
+            }
+
+            ImGui::EndPopup();
+        }
+
+        if (!open || !entity.reflectionProbe)
+            return;
+
+        ReflectionProbeComponent& probe = *entity.reflectionProbe;
+        const ReflectionProbeComponent defaults;
+        bool changed = false;
+
+        {
+            PropertyGrid grid("ReflectionProbe");
+            changed |= grid.Float3("Box extents", probe.extents, defaults.extents, 0.05f, "%.2f",
+                                   "Half size of the box around the probe, in meters (axis-aligned). Inside it the probe "
+                                   "replaces the sky's reflections, parallax-corrected against the box");
+            changed |= grid.Float3("Box offset", probe.boxOffset, defaults.boxOffset, 0.05f, "%.2f",
+                                   "Box center relative to the capture point (the entity), e.g. to keep the capture at "
+                                   "eye height while the box reaches the floor");
+            changed |= grid.Float("Blend distance", probe.blendDistance, defaults.blendDistance, 0.01f, 10.0f, "%.2f m",
+                                  0.01f, "The probe fades in over this distance inside its box");
+            changed |= grid.Float("Intensity", probe.intensity, defaults.intensity, 0.0f, 4.0f, "%.2f", 0.01f);
+        }
+
+        probe.extents = { std::max(probe.extents.x, 0.05f), std::max(probe.extents.y, 0.05f),
+                          std::max(probe.extents.z, 0.05f) };
+
+        if (ImGui::Button((std::string(Icon::Refresh) + "  Recapture").c_str()))
+            context.renderer.RequestReflectionProbeRecapture();
+
+        widgets::Tooltip("Probes recapture automatically when they move or the sun, lights or geometry change");
+
+        if (changed)
+            context.document.MarkEdited("Edit Reflection Probe");
+    }
+
     void InspectorPanel::DrawAddComponent(EditorContext& context, Entity& entity)
     {
         ImGui::Spacing();
@@ -404,6 +458,13 @@ namespace atmos::editor
         {
             entity.light = LightComponent{ .type = LightType::Spot, .intensity = 40.0f, .range = 12.0f };
             context.document.MarkEdited("Add Light");
+        }
+
+        if (ImGui::MenuItem((std::string(Icon::ReflectionProbe) + "  Reflection Probe").c_str(), nullptr, false,
+                            !entity.reflectionProbe))
+        {
+            entity.reflectionProbe = ReflectionProbeComponent{};
+            context.document.MarkEdited("Add Reflection Probe");
         }
 
         if (ImGui::MenuItem((std::string(Icon::Model) + "  Model...").c_str(), nullptr, false, !entity.model))

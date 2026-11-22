@@ -21,6 +21,7 @@ namespace atmos::editor
         void DrawHeader(EditorContext& context, EntityId id);
         void DrawTransform(EditorContext& context, Entity& entity);
         void DrawLight(EditorContext& context, Entity& entity);
+        void DrawReflectionProbe(EditorContext& context, Entity& entity);
         void DrawModel(EditorContext& context, Entity& entity);
         void DrawAddComponent(EditorContext& context, Entity& entity);
 

@@ -82,11 +82,6 @@ float3 LinearToSRGB(float3 color)
     return lerp(low, high, step(0.0031308, color));
 }
 
-// Jimenez's interleaved gradient noise: cheap, well-distributed dither against 8-bit banding.
-float InterleavedGradientNoise(float2 pixel, uint frame)
-{
-    pixel += 5.588238 * float(frame % 64);
-    return frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
-}
+// InterleavedGradientNoise (Common.hlsli) dithers the 8-bit output against banding.
 
 #endif

@@ -36,7 +36,7 @@ namespace atmos
         uint32_t width = 0;
         uint32_t height = 0;
         uint32_t mipLevels = 1;
-        uint32_t arraySize = 1;  // 6 for cube maps
+        uint32_t arraySize = 1;  // 6 per cube for cube maps and cube arrays
         bool cube = false;
         DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
         TextureUsage usage = TextureUsage::ShaderResource;
@@ -45,7 +45,7 @@ namespace atmos
         std::wstring debugName;
     };
 
-    // 2D texture, texture array or cube map with the views its usage needs and a tracked
+    // 2D texture, texture array, cube map or cube array with the views its usage needs and a tracked
     // resource state. SRVs cover every mip and slice; UAVs exist per mip, DSVs per slice.
     class Texture
     {

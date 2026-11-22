@@ -8,14 +8,15 @@ namespace atmos
     }
 
     void DepthPrepass::AddToGraph(RenderGraph& graph, const GpuScene& scene, const DrawList& drawList,
-                                  uint32_t viewBufferIndex, RGTexture depth) const
+                                  uint32_t viewBufferIndex, RGTexture depth, uint32_t viewIndex,
+                                  const wchar_t* name) const
     {
-        graph.AddPass(L"Depth Prepass",
+        graph.AddPass(name,
             [&](RGBuilder& builder) {
                 builder.WriteDepth(depth, LoadOp::Clear);
             },
-            [this, &scene, &drawList, viewBufferIndex](RGContext& context) {
-                pipelines_.RecordDraws(context.commands, scene, drawList, viewBufferIndex, 0);
+            [this, &scene, &drawList, viewBufferIndex, viewIndex](RGContext& context) {
+                pipelines_.RecordDraws(context.commands, scene, drawList, viewBufferIndex, viewIndex);
             });
     }
 }

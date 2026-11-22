@@ -36,7 +36,9 @@ namespace atmos
         static constexpr uint32_t MaxCascadeResolution = 4096;
         static constexpr uint32_t AtlasResolution = 4096;
         static constexpr uint32_t AtlasTileSize = 512;
-        static constexpr uint32_t MaxViews = 1 + CascadeCount + (AtlasResolution / AtlasTileSize) * (AtlasResolution / AtlasTileSize);
+        static constexpr uint32_t MaxExtraViews = 1 + 6;  // the unjittered camera and six probe-capture faces
+        static constexpr uint32_t MaxViews =
+            1 + CascadeCount + (AtlasResolution / AtlasTileSize) * (AtlasResolution / AtlasTileSize) + MaxExtraViews;
         static constexpr uint32_t MaxLights = 1024;
 
         void Prepare(const RenderScene& scene, const RenderView& view);
@@ -48,7 +50,7 @@ namespace atmos
         bool HasLocalShadows() const { return localShadowCount_ > 0; }
         uint32_t GetCascadeResolution() const { return cascadeResolution_; }
 
-        // Appends a camera view after the shadow views (e.g. the unjittered camera); returns its index.
+        // Appends a camera view after the shadow views (the unjittered camera, probe-capture faces); returns its index.
         uint32_t AddCameraView(const DirectX::XMFLOAT4X4& viewProjection, const DirectX::XMFLOAT3& position);
 
         // Sun, cascade and grid parameters. Bindless indices are filled in by the caller.

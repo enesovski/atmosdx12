@@ -84,6 +84,8 @@ add_library(AtmosEngine STATIC
     graphics/lighting/LightingTypes.cpp
     graphics/lighting/LightSetup.h
     graphics/lighting/LightSetup.cpp
+    graphics/lighting/ReflectionProbes.h
+    graphics/lighting/ReflectionProbes.cpp
     graphics/lighting/SkyLight.h
     graphics/lighting/SkyLight.cpp
 
@@ -114,6 +116,12 @@ add_library(AtmosEngine STATIC
     graphics/postprocess/TemporalAA.cpp
     graphics/postprocess/TonemapPass.h
     graphics/postprocess/TonemapPass.cpp
+    graphics/screenspace/AmbientOcclusion.h
+    graphics/screenspace/AmbientOcclusion.cpp
+    graphics/screenspace/DepthPyramid.h
+    graphics/screenspace/DepthPyramid.cpp
+    graphics/screenspace/ScreenSpaceReflections.h
+    graphics/screenspace/ScreenSpaceReflections.cpp
 
     graphics/Frustum.h
     graphics/Frustum.cpp

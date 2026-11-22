@@ -21,7 +21,7 @@ hold.
 | 3 | Lighting and shadows (deferred + clustered) | ✅ done ([plan and decisions](docs/phase-3-plan.md)) |
 | 4 | Editor UI: docking, hierarchy, inspector, render settings, view modes | ✅ done ([plan and decisions](docs/phase-4-plan.md)) |
 | 5 | Image quality foundation: motion vectors, TAA, HDR post, material quality | ✅ done ([decisions](docs/phase-5-plan.md)) |
-| 6 | Screen-space lighting: GTAO, SSR, reflection probes, contact shadows | |
+| 6 | Screen-space lighting: GTAO, SSR, reflection probes, contact shadows | ✅ done ([plan and decisions](docs/phase-6-plan.md)) |
 | 7 | Ray tracing: RT shadows, AO, reflections, reference path tracer | |
 | 8 | Global illumination: DDGI probes, SSGI fallback | |
 | 9 | Atmosphere and volumetrics | |
@@ -231,10 +231,17 @@ history buffers and a denoise/accumulate step, and needs a believable final imag
 **Done when:** a slow camera move through Sponza has no shimmering on edges or specular highlights, exposure adapts
 between the sunlit atrium and the dark arcades, and bloom and tonemapping hold up on the sun and bright lights.
 
-## Phase 6: screen-space lighting and reflection probes
+## Phase 6: screen-space lighting and reflection probes ✅ done
 
 The raster baseline for ambient occlusion and reflections. It is also the fallback when ray tracing is off or
-unsupported.
+unsupported. Plan, decisions and verification: [docs/phase-6-plan.md](docs/phase-6-plan.md).
+
+**Differences from the plan below:**
+
+- **Probes** are axis-aligned boxes with a box offset; entity rotation and scale are ignored. They give specular
+  only; diffuse stays with the sky SH until Phase 8.
+- **SSR** traces up to roughness 1.0 by default, because Sponza's floor is about 0.9 rough; the usual 0.6 cutoff
+  would leave the atrium floor to probes alone.
 
 **Steps:**
 
