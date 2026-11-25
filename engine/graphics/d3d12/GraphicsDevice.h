@@ -29,6 +29,11 @@ namespace atmos
 
         IDXGIFactory6* GetFactory() const { return factory_.Get(); }
         ID3D12Device* GetNativeDevice() const { return device_.Get(); }
+        ID3D12Device5* GetDevice5() const { return device5_.Get(); }  // null without ray tracing
+
+        // DXR 1.1 (inline ray queries) is available and not disabled.
+        bool SupportsRayTracing() const { return device5_ != nullptr; }
+
         ID3D12CommandQueue* GetGraphicsQueue() const { return graphicsQueue_.Get(); }
         ID3D12CommandQueue* GetCopyQueue() const { return copyQueue_.Get(); }
         ID3D12RootSignature* GetBindlessRootSignature() const { return bindlessRootSignature_.Get(); }
@@ -55,6 +60,7 @@ namespace atmos
         ComPtr<IDXGIFactory6> factory_;
         ComPtr<IDXGIAdapter1> adapter_;
         ComPtr<ID3D12Device> device_;
+        ComPtr<ID3D12Device5> device5_;
         ComPtr<ID3D12CommandQueue> graphicsQueue_;
         ComPtr<ID3D12CommandQueue> copyQueue_;
         DescriptorHeap shaderResourceHeap_;

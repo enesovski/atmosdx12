@@ -13,7 +13,11 @@ namespace
     // --gpu-validation   D3D12 GPU-based validation (slow)
     // --spawn-lights N   add N random point lights to the scene
     // --screenshot file  render until streaming and probe captures settle, save a PNG, exit
-    // --view mode        start in a view mode, e.g. "Reflections" or "Ambient Occlusion"
+    // --view mode        start in a view mode, e.g. "Reflections" or "Path Tracing"
+    // --no-ray-tracing   behave as if the GPU had no DXR 1.1 (raster fallbacks)
+    // --camera-path file play a JSON camera path once things settle, then exit
+    // --capture-frames N with --camera-path: save every Nth frame to Saved/Captures/<path name>/
+    // --spp N            path-tracer sample budget (Path Tracing screenshots wait for it)
     // --camera x,y,z,yaw,pitch   start camera (meters, degrees)
     atmos::editor::EditorOptions ParseCommandLine(int argc, char* argv[])
     {
@@ -35,6 +39,14 @@ namespace
                 options.screenshotPath = argv[++i];
             else if (argument == "--view" && i + 1 < argc)
                 options.viewMode = argv[++i];
+            else if (argument == "--no-ray-tracing")
+                options.device.disableRayTracing = true;
+            else if (argument == "--camera-path" && i + 1 < argc)
+                options.cameraPath = argv[++i];
+            else if (argument == "--capture-frames" && i + 1 < argc)
+                options.captureEvery = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
+            else if (argument == "--spp" && i + 1 < argc)
+                options.pathTracerSamples = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
             else if (argument == "--camera" && i + 1 < argc)
             {
                 atmos::SceneCamera camera;

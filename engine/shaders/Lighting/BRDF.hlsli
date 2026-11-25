@@ -3,8 +3,7 @@
 
 #include "Common.hlsli"
 
-// Cook-Torrance microfacet specular with GGX (Walter 2007), height-correlated Smith visibility
-// (Heitz 2014) and Schlick Fresnel, plus Lambert diffuse; the model used by Unreal and Filament.
+// GGX specular with height-correlated Smith visibility and Schlick Fresnel, plus Lambert diffuse.
 // `roughness` is perceptual; alpha = roughness^2.
 
 static const float MinRoughness = 0.045;  // keeps highlights finite for half-float storage

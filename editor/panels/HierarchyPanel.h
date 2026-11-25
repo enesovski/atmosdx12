@@ -9,8 +9,8 @@
 
 namespace atmos::editor
 {
-    // Scene tree (Unity Hierarchy / Unreal Outliner): select, rename (F2), reparent by drag and drop,
-    // toggle active, and create/duplicate/delete from the context menu. "Sky & Sun" is pinned on top.
+    // Scene tree: select, rename (F2), drag to reparent, toggle active, and create/duplicate/delete
+    // from the context menu. "Sky & Sun" is pinned on top.
     class HierarchyPanel final : public Panel
     {
     public:

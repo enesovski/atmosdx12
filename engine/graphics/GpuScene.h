@@ -32,6 +32,36 @@ namespace atmos
 
     static_assert(sizeof(DrawData) == 208);
 
+    // Bits of RayGeometryData::flags; mirrored in shaders/RayTracing/RayTracingCommon.hlsli.
+    namespace RayGeometryFlags
+    {
+        inline constexpr uint32_t Masked = 1u << 0;       // alpha-tested in the ray query
+        inline constexpr uint32_t Transparent = 1u << 1;  // blended: invisible to rays for now
+        inline constexpr uint32_t DoubleSided = 1u << 2;
+    }
+
+    // What hit shading needs besides DrawData, one per draw. Mirrors GeometryData in
+    // shaders/RayTracing/RayTracingCommon.hlsli.
+    struct RayGeometryData
+    {
+        uint32_t positionBufferIndex;
+        uint32_t attributeBufferIndex;
+        uint32_t indexBufferIndex;
+        uint32_t indexOffset;  // first index of the submesh
+        uint32_t flags;        // RayGeometryFlags
+        uint32_t padding[3];
+    };
+
+    static_assert(sizeof(RayGeometryData) == 32);
+
+    // A mesh instance as the TLAS sees it: its draws are firstDraw + submesh index.
+    struct RayInstance
+    {
+        const Mesh* mesh;
+        uint32_t firstDraw;
+        DirectX::XMFLOAT4X4 world;
+    };
+
     // Mirrors MeshRootConstants in shaders/Scene/SceneData.hlsli.
     struct MeshRootConstants
     {
@@ -100,6 +130,14 @@ namespace atmos
 
         uint32_t GetMaterialBufferIndex() const { return materials_.GetSrvIndex(frameIndex_); }
         uint32_t GetDrawBufferIndex() const { return drawData_.GetSrvIndex(frameIndex_); }
+        uint32_t GetGeometryBufferIndex() const { return geometry_.GetSrvIndex(frameIndex_); }
+
+        // Instances whose every submesh has a draw (the TLAS needs GeometryIndex() == submesh).
+        std::span<const RayInstance> GetRayInstances() const { return rayInstances_; }
+        uint32_t GetGeometryFlags(uint32_t drawIndex) const { return geometryFlags_[drawIndex]; }
+
+        // World bounds of every opaque and masked draw; empty (zero extents) without any.
+        const DirectX::BoundingBox& GetSceneBounds() const { return sceneBounds_; }
         const GpuSceneStats& GetStats() const { return stats_; }
 
     private:
@@ -116,7 +154,11 @@ namespace atmos
 
         FrameStructuredBuffer<DrawData> drawData_;
         FrameStructuredBuffer<MaterialGpuData> materials_;
+        FrameStructuredBuffer<RayGeometryData> geometry_;
         std::vector<DrawRecord> draws_;
+        std::vector<uint32_t> geometryFlags_;
+        std::vector<RayInstance> rayInstances_;
+        DirectX::BoundingBox sceneBounds_{ {}, { 0.0f, 0.0f, 0.0f } };
         std::unordered_map<const Material*, uint32_t> materialSlots_;
 
         // World matrices by instance key (entity, instance within the entity), this and the previous frame.

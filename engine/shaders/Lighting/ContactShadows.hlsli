@@ -4,7 +4,7 @@
 #include "Common.hlsli"
 
 // Contact shadows: a short screen-space march from a surface toward a light against the depth
-// buffer, for the small-scale occlusion shadow maps lose to resolution and bias (Unreal, HDRP).
+// buffer, for the small-scale occlusion shadow maps lose to resolution and bias.
 
 struct ContactShadowInputs
 {

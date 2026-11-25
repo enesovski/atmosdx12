@@ -13,7 +13,7 @@ namespace atmos
     struct DrawList;
     struct ViewportOverlays;
 
-    // Editor visualization on top of the tonemapped image (Unreal's editor primitives):
+    // Editor visualization on top of the tonemapped image:
     //   Wireframe          camera draws as lines, depth-tested against the scene
     //   Selection Mask     selected draws into an R8 mask, not depth-tested
     //   Selection Outline  fullscreen edge detection of the mask, blended onto the output

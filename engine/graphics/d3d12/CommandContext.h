@@ -30,6 +30,7 @@ namespace atmos
         void End();
 
         ID3D12GraphicsCommandList* GetNativeCommandList() const { return commandList_; }
+        ID3D12GraphicsCommandList4* GetCommandList4() const { return commandList4_.Get(); }  // null without ray tracing
 
         void Transition(Texture& texture, D3D12_RESOURCE_STATES newState);
         void Transition(Buffer& buffer, D3D12_RESOURCE_STATES newState);
@@ -103,6 +104,7 @@ namespace atmos
         GraphicsDevice& device_;
         UploadAllocator& uploadAllocator_;
         ID3D12GraphicsCommandList* commandList_ = nullptr;
+        ComPtr<ID3D12GraphicsCommandList4> commandList4_;
         PipelineType boundPipelineType_ = PipelineType::Graphics;
         std::vector<D3D12_RESOURCE_BARRIER> pendingBarriers_;
     };

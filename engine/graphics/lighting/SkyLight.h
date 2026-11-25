@@ -15,9 +15,7 @@ namespace atmos
     class ShaderCompiler;
     struct SkyEnvironment;
 
-    // Image-based lighting from the sky (Unreal's SkyLight with real-time capture). Persistent
-    // resources, refreshed in compute only when the sun moves:
-    //   sky cube map -> irradiance SH (diffuse) + GGX-prefiltered cube (specular)
+    // Sky IBL, refreshed when the sun moves: sky cube -> irradiance SH + GGX-prefiltered cube,
     // plus a split-sum BRDF LUT computed once.
     class SkyLight
     {

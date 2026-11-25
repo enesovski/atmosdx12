@@ -348,6 +348,7 @@ namespace atmos::editor
         ImGui::MenuItem("Light Ranges and Probe Boxes (selected)", nullptr, &viewport.showLightRanges);
         ImGui::MenuItem("Selection Outline", nullptr, &viewport.showSelectionOutline);
         ImGui::MenuItem("Wireframe", nullptr, &viewport.wireframe);
+        ImGui::MenuItem("GI Probes", nullptr, &viewport.showGiProbes);
         ImGui::SeparatorText("Information");
         ImGui::MenuItem("Stats", nullptr, &viewport.showStats);
         ImGui::EndPopup();
@@ -382,7 +383,7 @@ namespace atmos::editor
         {
             ImGui::PushID(static_cast<int>(slot));
             const std::optional<SceneCamera>& bookmark = scene.cameraBookmarks[slot];
-            const std::string label = std::format("{}  Bookmark {}", std::string(Icon::Bookmark), slot + 1);
+            const std::string label = std::format("{}  Bookmark {}", Icon::Bookmark.utf8, slot + 1);
 
             if (ImGui::MenuItem(label.c_str(), std::to_string(slot + 1).c_str(), false, bookmark.has_value()))
             {
@@ -418,7 +419,10 @@ namespace atmos::editor
             std::format("CPU {:6.2f} ms", cpuMs),
             std::format("GPU {:6.2f} ms", stats.gpuMilliseconds),
             std::format("{} x {}", stats.renderWidth, stats.renderHeight),
-            std::format("{} draws, {} lights", stats.scene.visibleDraws, stats.scene.lights),
+            context.viewport.viewMode == DebugView::PathTracing
+                ? std::format("{} / {} samples", stats.scene.pathTracingSamples,
+                              context.document.GetScene().renderSettings.pathTracerMaxSamples)
+                : std::format("{} draws, {} lights", stats.scene.visibleDraws, stats.scene.lights),
         };
 
         ImFont* font = GetFont(FontRole::Mono);

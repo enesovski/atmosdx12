@@ -54,13 +54,11 @@ namespace atmos
         float innerConeDegrees = 20.0f;
         float outerConeDegrees = 30.0f;
         bool castsShadows = false;
+        float sourceRadius = 0.05f;  // meters; the size of the bulb, for soft ray-traced shadows
     };
 
-    // A box reflection probe (Unity's reflection probe, Unreal's box reflection capture), captured at
-    // the entity's world position. The axis-aligned box (center = position + boxOffset, half size
-    // extents) is both where the probe applies and what its reflections are parallax-corrected
-    // against; rotation and scale are ignored. The offset lets the capture point sit at eye height
-    // while the box reaches down to the floor.
+    // Box reflection probe captured at the entity's position. The axis-aligned box (position +
+    // boxOffset, half size extents) is its influence and parallax volume; rotation and scale are ignored.
     struct ReflectionProbeComponent
     {
         DirectX::XMFLOAT3 extents{ 4.0f, 3.0f, 4.0f };  // half size, meters
@@ -85,6 +83,7 @@ namespace atmos
         float sunAzimuthDegrees = 30.0f;
         float sunElevationDegrees = 26.1f;
         float sunIntensity = 8.0f;  // illuminance; local lights use the same scale
+        float sunAngularDiameterDegrees = 0.53f;  // the real sun; larger gives softer ray-traced shadows
     };
 
     // A point of view; the start camera and the bookmarks are saved with the scene.
@@ -96,9 +95,8 @@ namespace atmos
         float fovDegrees = 65.0f;
     };
 
-    // Graphics-free world description; converted to a RenderScene every frame.
-    // Entities are stored parents-first: an entity's parent always has a lower id. Structural
-    // edits (destroy, reparent) keep that order and return how ids moved.
+    // Graphics-free world, converted to a RenderScene each frame. Entities are stored parents-first;
+    // structural edits keep that order and return how ids moved.
     class Scene
     {
     public:

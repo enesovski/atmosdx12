@@ -1,13 +1,16 @@
 #include "Common.hlsli"
-#include "Lighting/BRDF.hlsli"
+#include "Lighting/GgxSampling.hlsli"
 #include "Scene/GBuffer.hlsli"
 
-// Stochastic screen-space reflections (Stachowiak 2015, "Stochastic Screen-Space Reflections"),
-// with the hierarchical Hi-Z traversal of AMD FidelityFX SSSR (graphics/screenspace/ScreenSpaceReflections.cpp):
+// Stochastic SSR (Stachowiak 2015) with FidelityFX SSSR's Hi-Z traversal:
 //   CSTrace     half resolution: one GGX VNDF ray per pixel, traced through the Hi-Z's closest depth
 //   CSResolve   full resolution: reuses the 4 nearest rays, weighted by this pixel's BRDF / the ray's pdf
 //   CSTemporal  history reprojected (virtual point or surface motion) and clipped to the neighbourhood
 // Radiance is an earlier frame's lit scene color at the hit, reprojected with that frame's camera.
+// With SsrFlagRayTraced, resolve and temporal filter ray-traced reflections instead: the rays then
+// carry their hit position and radiance (Passes/RayTracedReflections.hlsl).
+// With SsrFlagDiffuse the same passes compute screen-space GI: cosine-distributed rays, weighted by the
+// diffuse lobe; confidence is the share of rays that found something on screen.
 
 // Mirrors SsrConstants in ScreenSpaceReflections.cpp.
 struct SsrConstants
@@ -27,6 +30,7 @@ struct SsrConstants
     float maxRoughness;
     float thickness;
     uint flags;
+    uint radianceIndex;    // ray-traced radiance (resolve with SsrFlagRayTraced)
 };
 
 ConstantBuffer<SsrConstants> Constants : register(b0);
@@ -42,6 +46,13 @@ ConstantBuffer<SsrColorView> ColorView : register(b2);
 // Mirrors SsrFlags in ScreenSpaceReflections.cpp.
 static const uint SsrFlagResetHistory = 1u << 0;
 static const uint SsrFlagColorValid = 1u << 1;
+static const uint SsrFlagRayTraced = 1u << 2;
+static const uint SsrFlagDiffuse = 1u << 3;
+
+bool IsDiffuse()
+{
+    return (Constants.flags & SsrFlagDiffuse) != 0;
+}
 
 static const uint HiZMipCount = 8;          // DepthPyramid::MipCount
 static const uint MaxIterations = 64;
@@ -73,50 +84,6 @@ PixelSurface LoadSurface(uint2 pixel)
     surface.view = normalize(View.cameraPosition - surface.position);
     surface.roughness = max(materials[pixel].g, MinRoughness);
     return surface;
-}
-
-// Orthonormal basis around n (Duff et al. 2017).
-void BuildBasis(float3 n, out float3 t, out float3 b)
-{
-    float s = n.z >= 0.0 ? 1.0 : -1.0;
-    float a = -1.0 / (s + n.z);
-    float c = n.x * n.y * a;
-    t = float3(1.0 + s * n.x * n.x * a, s * c, -s * n.x);
-    b = float3(c, s + n.y * n.y * a, -n.y);
-}
-
-// Visible-normal sampling of GGX (Heitz 2018); `viewLocal` is in the tangent frame (z = normal).
-float3 SampleGgxVisibleNormal(float3 viewLocal, float alpha, float2 u)
-{
-    float3 vh = normalize(float3(alpha * viewLocal.x, alpha * viewLocal.y, viewLocal.z));
-    float lengthSquared = vh.x * vh.x + vh.y * vh.y;
-    float3 t1 = lengthSquared > 0.0 ? float3(-vh.y, vh.x, 0.0) * rsqrt(lengthSquared) : float3(1.0, 0.0, 0.0);
-    float3 t2 = cross(vh, t1);
-
-    float r = sqrt(u.x);
-    float phi = 2.0 * PI * u.y;
-    float p1 = r * cos(phi);
-    float p2 = r * sin(phi);
-    float s = 0.5 * (1.0 + vh.z);
-    p2 = (1.0 - s) * sqrt(1.0 - p1 * p1) + s * p2;
-
-    float3 nh = p1 * t1 + p2 * t2 + sqrt(max(0.0, 1.0 - p1 * p1 - p2 * p2)) * vh;
-    return normalize(float3(alpha * nh.x, alpha * nh.y, max(0.0, nh.z)));
-}
-
-float SmithG1(float NoV, float alpha)
-{
-    float alpha2 = alpha * alpha;
-    return 2.0 * NoV / (NoV + sqrt(alpha2 + (1.0 - alpha2) * NoV * NoV));
-}
-
-// pdf of the reflected direction under VNDF sampling: G1(V) D(H) / (4 NoV).
-float GetRayPdf(float3 normal, float3 view, float3 light, float alpha)
-{
-    float3 halfVector = normalize(view + light);
-    float NoV = max(dot(normal, view), 1e-4);
-    float NoH = saturate(dot(normal, halfVector));
-    return SmithG1(NoV, alpha) * D_GGX(NoH, alpha) / (4.0 * NoV);
 }
 
 // Hierarchical traversal in mip-0 pixel coordinates (xy) and device depth (z), both affine along the
@@ -187,33 +154,37 @@ void CSTrace(uint3 id : SV_DispatchThreadID)
     uint2 pixel = min(id.xy * 2 + quadOffsets[Constants.frameIndex & 3], uint2(View.viewportSize) - 1);
     PixelSurface surface = LoadSurface(pixel);
 
-    if (!surface.valid || surface.roughness > Constants.maxRoughness)
+    if (!surface.valid || (!IsDiffuse() && surface.roughness > Constants.maxRoughness))
     {
         output[id.xy] = 0.0;
         return;
     }
 
-    // Sample a reflection direction from the visible GGX lobe.
-    float alpha = surface.roughness * surface.roughness;
-    float3 tangent, bitangent;
-    BuildBasis(surface.normal, tangent, bitangent);
-    float3 viewLocal = float3(dot(surface.view, tangent), dot(surface.view, bitangent), dot(surface.view, surface.normal));
-
     float2 u = float2(InterleavedGradientNoise(pixel, Constants.frameIndex),
                       InterleavedGradientNoise(pixel + float2(47.0, 17.0), Constants.frameIndex * 7 + 3));
-    u.x *= 1.0 - LobeTrim;
+    float3 direction;
+    float pdf;
 
-    float3 halfLocal = SampleGgxVisibleNormal(viewLocal, alpha, u);
-    float3 halfVector = tangent * halfLocal.x + bitangent * halfLocal.y + surface.normal * halfLocal.z;
-    float3 direction = reflect(-surface.view, halfVector);
+    if (IsDiffuse())
+    {
+        // Cosine-weighted, for diffuse light.
+        direction = SampleCosineHemisphere(surface.normal, u);
+        pdf = max(dot(direction, surface.normal), 1e-4) / PI;
+    }
+    else
+    {
+        // A reflection direction from the visible GGX lobe.
+        float alpha = surface.roughness * surface.roughness;
+        u.x *= 1.0 - LobeTrim;
+        direction = SampleGgxReflection(surface.normal, surface.view, alpha, u);
+        pdf = GetGgxReflectionPdf(surface.normal, surface.view, direction, alpha);
+    }
 
     if (dot(direction, surface.normal) <= 0.0)
     {
         output[id.xy] = 0.0;
         return;
     }
-
-    float pdf = GetRayPdf(surface.normal, surface.view, direction, alpha);
 
     // Clip the ray where it would pass behind the near plane.
     float viewDepth = GetViewDepth(surface.position);
@@ -262,7 +233,11 @@ void CSResolve(uint3 id : SV_DispatchThreadID)
     RWTexture2D<float> hitDistanceOutput = ResourceDescriptorHeap[Constants.hitDistanceUav];
     PixelSurface surface = LoadSurface(id.xy);
 
-    if (!surface.valid || surface.roughness > Constants.maxRoughness || !(Constants.flags & SsrFlagColorValid))
+    bool rayTraced = (Constants.flags & SsrFlagRayTraced) != 0;
+
+    bool tooRough = !IsDiffuse() && surface.roughness > Constants.maxRoughness;
+
+    if (!surface.valid || tooRough || !(rayTraced || (Constants.flags & SsrFlagColorValid)))
     {
         output[id.xy] = 0.0;
         hitDistanceOutput[id.xy] = 0.0;
@@ -271,7 +246,7 @@ void CSResolve(uint3 id : SV_DispatchThreadID)
 
     Texture2D<float4> rays = ResourceDescriptorHeap[Constants.inputIndex];
     Texture2D<float> depthTexture = ResourceDescriptorHeap[Constants.depthIndex];
-    Texture2D<float4> previousColor = ResourceDescriptorHeap[Constants.previousColorIndex];
+    Texture2D<float4> previousColor = ResourceDescriptorHeap[rayTraced ? Constants.inputIndex : Constants.previousColorIndex];
     int2 halfMax = int2((uint2(View.viewportSize) + 1) / 2) - 1;
 
     // This pixel's quad plus the three neighbouring quads on its side. Near-mirrors keep their own
@@ -279,7 +254,7 @@ void CSResolve(uint3 id : SV_DispatchThreadID)
     int2 quad = int2(id.xy / 2);
     int2 side = select((id.xy & 1) != 0, (int2)1, (int2)-1);
     int2 offsets[4] = { int2(0, 0), int2(side.x, 0), int2(0, side.y), side };
-    uint sampleCount = surface.roughness < 0.1 ? 1 : 4;
+    uint sampleCount = surface.roughness < 0.1 && !IsDiffuse() ? 1 : 4;
 
     float alpha = surface.roughness * surface.roughness;
     float NoV = max(dot(surface.normal, surface.view), 1e-4);
@@ -290,12 +265,28 @@ void CSResolve(uint3 id : SV_DispatchThreadID)
 
     for (uint i = 0; i < sampleCount; ++i)
     {
-        float4 ray = rays[clamp(quad + offsets[i], 0, halfMax)];
+        int2 rayPixel = clamp(quad + offsets[i], 0, halfMax);
+        float4 ray = rays[rayPixel];
+        float3 hitPosition;
+        float pdf;
+        float rayConfidence;
 
-        if (ray.z <= 0.0)
+        if (rayTraced)
+        {
+            hitPosition = ray.xyz;
+            pdf = ray.w;
+            rayConfidence = 1.0;
+        }
+        else
+        {
+            hitPosition = ReconstructWorldPosition(ray.xy, depthTexture.SampleLevel(PointClamp, ray.xy, 0));
+            pdf = DecodePdf(ray.w);
+            rayConfidence = ray.z;
+        }
+
+        if (rayConfidence <= 0.0 || pdf <= 0.0)
             continue;
 
-        float3 hitPosition = ReconstructWorldPosition(ray.xy, depthTexture.SampleLevel(PointClamp, ray.xy, 0));
         float3 toHit = hitPosition - surface.position;
         float hitDistance = length(toHit);
         float3 light = toHit / max(hitDistance, 1e-4);
@@ -304,28 +295,49 @@ void CSResolve(uint3 id : SV_DispatchThreadID)
         if (NoL <= 0.0)
             continue;
 
-        float4 previousClip = mul(float4(hitPosition, 1.0), ColorView.viewProjection);
-        float2 previousUv = ClipToUv(previousClip);
+        float3 radiance;
 
-        if (previousClip.w <= 0.0 || any(previousUv < 0.0) || any(previousUv > 1.0))
-            continue;
+        if (rayTraced)
+        {
+            Texture2D<float4> rayRadiance = ResourceDescriptorHeap[Constants.radianceIndex];
+            radiance = rayRadiance[rayPixel].rgb;
+        }
+        else
+        {
+            float4 previousClip = mul(float4(hitPosition, 1.0), ColorView.viewProjection);
+            float2 previousUv = ClipToUv(previousClip);
 
-        // This pixel's BRDF (without Fresnel) over the pdf the ray was drawn with.
-        float3 halfVector = normalize(surface.view + light);
-        float brdf = D_GGX(saturate(dot(surface.normal, halfVector)), alpha) * V_SmithGGXCorrelated(NoV, NoL, alpha);
-        float weight = brdf * NoL / max(DecodePdf(ray.w), 1e-4);
+            if (previousClip.w <= 0.0 || any(previousUv < 0.0) || any(previousUv > 1.0))
+                continue;
+
+            radiance = previousColor.SampleLevel(LinearClamp, previousUv, 0).rgb;
+        }
+
+        // This pixel's BRDF (without Fresnel; Lambert for GI) over the pdf the ray was drawn with.
+        float brdf;
+
+        if (IsDiffuse())
+        {
+            brdf = 1.0 / PI;
+        }
+        else
+        {
+            float3 halfVector = normalize(surface.view + light);
+            brdf = D_GGX(saturate(dot(surface.normal, halfVector)), alpha) * V_SmithGGXCorrelated(NoV, NoL, alpha);
+        }
+
+        float weight = brdf * NoL / max(pdf, 1e-4);
 
         // Weighting by 1 / (1 + luma) keeps single bright hits from dominating (Karis).
-        float3 radiance = previousColor.SampleLevel(LinearClamp, previousUv, 0).rgb;
         weight /= 1.0 + Luminance(radiance);
 
         radianceSum += radiance * weight;
         distanceSum += hitDistance * weight;
         weightSum += weight;
-        confidence += ray.z;
+        confidence += rayConfidence;
     }
 
-    float fade = saturate((Constants.maxRoughness - surface.roughness) / RoughnessFadeRange);
+    float fade = IsDiffuse() ? 1.0 : saturate((Constants.maxRoughness - surface.roughness) / RoughnessFadeRange);
     confidence = weightSum > 0.0 ? confidence / sampleCount * fade : 0.0;
 
     output[id.xy] = weightSum > 0.0 ? float4(radianceSum / weightSum, confidence) : 0.0;
@@ -371,7 +383,7 @@ void CSTemporal(uint3 id : SV_DispatchThreadID)
     float2 surfaceUv = uv - velocity[id.xy];
     float2 previousUv = surfaceUv;
     float hitDistance = hitDistances[id.xy];
-    float roughness = materials[id.xy].g;
+    float roughness = IsDiffuse() ? 1.0 : materials[id.xy].g;
 
     if (hitDistance > 0.0 && roughness < 0.3)
     {

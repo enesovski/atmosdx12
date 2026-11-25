@@ -5,12 +5,12 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <type_traits>
 
 namespace atmos::editor
 {
-    // Unreal Details-style two-column table: dim label on the left (resizable), value on the right,
-    // and a reset arrow when the value differs from its default. Rows return true when the value
-    // changed this frame; the caller marks the scene edited, and undo merges a whole drag into one step.
+    // Two-column label/value table with a reset arrow on values that differ from their default.
+    // Rows return true when the value changed this frame.
     class PropertyGrid
     {
     public:
@@ -33,6 +33,16 @@ namespace atmos::editor
         bool Bool(const char* label, bool& value, bool defaultValue, const char* tooltip = nullptr);
         bool Enum(const char* label, uint32_t& value, std::span<const char* const> names, uint32_t defaultValue,
                   const char* tooltip = nullptr);
+        template <typename E>
+            requires std::is_enum_v<E>
+        bool Enum(const char* label, E& value, std::span<const char* const> names, E defaultValue,
+                  const char* tooltip = nullptr)
+        {
+            auto index = static_cast<uint32_t>(value);
+            const bool changed = Enum(label, index, names, static_cast<uint32_t>(defaultValue), tooltip);
+            value = static_cast<E>(index);
+            return changed;
+        }
         // Discrete values shown by name (e.g. shadow-map resolutions).
         bool Choice(const char* label, uint32_t& value, std::span<const uint32_t> values, uint32_t defaultValue,
                     const char* tooltip = nullptr);

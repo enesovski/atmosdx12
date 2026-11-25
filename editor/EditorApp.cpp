@@ -34,6 +34,8 @@ namespace atmos::editor
     {
         const WindowDesc MainWindow{ L"AtmosDX12 Editor", 1600, 900 };
         constexpr float ShaderWatchInterval = 0.5f;  // seconds between shader-folder scans
+        constexpr uint32_t SettleFrames = 150;        // automation: frames for TAA, exposure and histories
+        constexpr float CameraPathStep = 1.0f / 60.0f;  // fixed simulated frame time, so runs repeat
 
         // The newest modification time of any file under `folder`.
         std::filesystem::file_time_type GetNewestWriteTime(const std::filesystem::path& folder)
@@ -50,8 +52,7 @@ namespace atmos::editor
             return newest;
         }
 
-        // The repository's shader sources, so edits apply without a rebuild; empty (the copy next to
-        // the executable) when the project has no engine folder.
+        // The source shaders for hot reload, or empty to use the copy next to the exe.
         std::filesystem::path FindShaderSources(const ProjectPaths& paths)
         {
             const std::filesystem::path sources = paths.root / "engine" / "shaders";
@@ -108,8 +109,16 @@ namespace atmos::editor
         });
 
         // Automated runs neither change the recent-scene list nor save preferences.
-        if (!options.screenshotPath.empty())
+        if (!options.cameraPath.empty())
+        {
+            cameraPath_ = CameraPath::Load(options.cameraPath);
+            captureEvery_ = options.captureEvery;
+            captureDirectory_ = paths_.root / "Saved" / "Captures" / options.cameraPath.stem();
+        }
+        else if (!options.screenshotPath.empty())
+        {
             automationScreenshot_ = std::filesystem::absolute(options.screenshotPath);
+        }
 
         const std::filesystem::path scene = FindStartupScene(options);
 
@@ -119,6 +128,9 @@ namespace atmos::editor
             OpenScene(scene);
 
         document_->SpawnTestLights(options.spawnLights);
+
+        if (options.pathTracerSamples)
+            document_->GetScene().renderSettings.pathTracerMaxSamples = *options.pathTracerSamples;
 
         if (options.dumpFrame)
             renderer_->RequestFrameDump();
@@ -153,12 +165,12 @@ namespace atmos::editor
             else
                 log::Warning("Unknown view mode: {}", options.viewMode);
 
-            // Interactive runs switch right away; screenshots first settle in Lit, so SSR has a lit image.
-            if (automationViewMode_ && options.screenshotPath.empty())
+            // Interactive runs switch right away; automated ones first settle in Lit, so SSR has a lit image.
+            if (automationViewMode_ && !IsAutomated())
                 context_->viewport.viewMode = *automationViewMode_;
         }
 
-        if (!automationScreenshot_.empty())
+        if (IsAutomated())
             context_->fullscreenViewport = true;
     }
 
@@ -168,7 +180,7 @@ namespace atmos::editor
         renderer_->WaitIdle();
 
         // Automated runs leave the user's editor state alone.
-        if (automationScreenshot_.empty())
+        if (!IsAutomated())
             prefs_.Save(paths_.prefsFile);
     }
 
@@ -226,45 +238,119 @@ namespace atmos::editor
         UpdateWindowTitle();
         Autosave(deltaSeconds);
         WatchShaders(deltaSeconds);
-        UpdateScreenshotAutomation();
+        UpdateAutomation();
     }
 
-    // --screenshot: once nothing streams and no reflection probe waits for a capture, let TAA, exposure
-    // and the screen-space histories converge, save the image, then quit.
-    void EditorApp::UpdateScreenshotAutomation()
+    // --screenshot and --camera-path: once streaming and probe captures settle, let the histories
+    // converge, then save one image (the path tracer waits for its sample budget instead) or play the
+    // path; quit afterwards.
+    void EditorApp::UpdateAutomation()
     {
-        constexpr uint32_t SettleFrames = 150;
-
-        if (automationScreenshot_.empty())
+        if (!IsAutomated())
             return;
 
+        if (quitCountdown_ > 0)
+        {
+            if (--quitCountdown_ == 0)
+                PostQuitMessage(0);
+
+            return;
+        }
+
         const AssetStats assets = assets_->GetStats();
-        const bool busy = assets.modelsLoading + assets.texturesLoading > 0 ||
-                          renderer_->GetFrameStats().scene.reflectionProbesPending > 0;
-        settledFrames_ = busy ? 0 : settledFrames_ + 1;
+        const RenderFrameStats& stats = renderer_->GetFrameStats();
+        const bool busy = assets.modelsLoading + assets.texturesLoading > 0 || stats.scene.reflectionProbesPending > 0;
+        settledFrames_ = busy && pathFrame_ == 0 ? 0 : settledFrames_ + 1;
 
         // Lit first: screen-space reflections reflect the last lit image, which debug views do not produce.
         if (settledFrames_ == SettleFrames / 2 && automationViewMode_)
             context_->viewport.viewMode = *automationViewMode_;
 
-        if (settledFrames_ == SettleFrames)
+        if (cameraPath_)
         {
-            renderer_->RequestScreenshot(automationScreenshot_);
+            UpdateCameraPath();
+            return;
+        }
 
-            // GPU timings lag a couple of frames, so these are from the settled image.
-            const RenderFrameStats& stats = renderer_->GetFrameStats();
-            log::Info("GPU frame: {:.2f} ms at {}x{}", stats.gpuMilliseconds, stats.renderWidth, stats.renderHeight);
+        const bool pathTracing = context_->viewport.viewMode == DebugView::PathTracing;
+        const bool ready = pathTracing ? settledFrames_ > SettleFrames / 2 &&
+                                             stats.scene.pathTracingSamples >= document_->GetScene().renderSettings.pathTracerMaxSamples
+                                       : settledFrames_ >= SettleFrames;
 
+        if (!ready)
+            return;
+
+        renderer_->RequestScreenshot(automationScreenshot_);
+
+        // GPU timings lag a couple of frames, so these are from the settled image.
+        log::Info("GPU frame: {:.2f} ms at {}x{}", stats.gpuMilliseconds, stats.renderWidth, stats.renderHeight);
+
+        if (pathTracing)
+            log::Info("Path tracer: {} samples per pixel", stats.scene.pathTracingSamples);
+
+        for (const RenderPassInfo& pass : stats.passes)
+        {
+            if (!pass.culled && pass.gpuMilliseconds >= 0.02f)
+                log::Info("  {:7.3f} ms  {}", pass.gpuMilliseconds, ToUtf8(pass.name));
+        }
+
+        quitCountdown_ = 2;
+    }
+
+    // Plays the path at a fixed step, saving every Nth frame, then logs average GPU times per pass.
+    void EditorApp::UpdateCameraPath()
+    {
+        const float time = static_cast<float>(pathFrame_) * CameraPathStep;
+        const CameraPose pose = cameraPath_->Sample(time);
+        camera_.SetPosition(pose.position);
+        camera_.SetRotation(pose.yawDegrees, pose.pitchDegrees);
+
+        if (settledFrames_ < SettleFrames)
+            return;  // waits at the first pose
+
+        // Timings lag a couple of frames; skip the frames still timing the settle.
+        const RenderFrameStats& stats = renderer_->GetFrameStats();
+
+        if (pathFrame_ > 2)
+        {
             for (const RenderPassInfo& pass : stats.passes)
             {
-                if (!pass.culled && pass.gpuMilliseconds >= 0.02f)
-                    log::Info("  {:7.3f} ms  {}", pass.gpuMilliseconds, ToUtf8(pass.name));
+                if (pass.culled)
+                    continue;
+
+                auto found = std::ranges::find(passTimeSums_, pass.name, &std::pair<std::wstring, double>::first);
+
+                if (found == passTimeSums_.end())
+                    passTimeSums_.emplace_back(pass.name, pass.gpuMilliseconds);
+                else
+                    found->second += pass.gpuMilliseconds;
+            }
+
+            frameTimeSum_ += stats.gpuMilliseconds;
+            ++timedFrames_;
+        }
+
+        if (captureEvery_ > 0 && pathFrame_ % captureEvery_ == 0)
+            renderer_->RequestScreenshot(captureDirectory_ / std::format("frame_{:04}.png", pathFrame_));
+
+        ++pathFrame_;
+
+        if (time < cameraPath_->GetDuration())
+            return;
+
+        if (timedFrames_ > 0)
+        {
+            log::Info("Camera path: {} frames, GPU average {:.2f} ms at {}x{}", pathFrame_, frameTimeSum_ / timedFrames_,
+                      stats.renderWidth, stats.renderHeight);
+
+            for (const auto& [name, sum] : passTimeSums_)
+            {
+                if (sum / timedFrames_ >= 0.02)
+                    log::Info("  {:7.3f} ms  {}", sum / timedFrames_, ToUtf8(name));
             }
         }
-        else if (settledFrames_ == SettleFrames + 2)
-        {
-            PostQuitMessage(0);
-        }
+
+        quitCountdown_ = 2;
     }
 
     void EditorApp::UpdateAppearance()
@@ -283,10 +369,11 @@ namespace atmos::editor
         const MouseDelta delta = input_.ConsumeMouseDelta();
         input_.ConsumeWheelSteps();  // ImGui's wheel is used instead, so scrolling panels does not move the camera
 
-        const bool hovered = context_->fullscreenViewport ? !io.WantCaptureMouse : viewportPanel_.IsHovered();
+        // Automated runs ignore the mouse and keyboard, so a stray scroll cannot move their camera.
+        const bool hovered = !IsAutomated() && (context_->fullscreenViewport ? !io.WantCaptureMouse : viewportPanel_.IsHovered());
         const CameraInput input{
             .hovered = hovered,
-            .keyboard = !io.WantTextInput,
+            .keyboard = !io.WantTextInput && !IsAutomated(),
             .rawDeltaX = delta.x,
             .rawDeltaY = delta.y,
             .wheel = hovered ? io.MouseWheel : 0.0f,
@@ -557,6 +644,7 @@ namespace atmos::editor
         renderScene_.settings.debugView = viewport.viewMode;
         renderScene_.settings.screenPercentage = viewport.screenPercentage;
         renderScene_.overlays.wireframe = viewport.wireframe;
+        renderScene_.overlays.giProbes = viewport.showGiProbes;
         renderScene_.overlays.selectedEntities.clear();
 
         // Children of a selected entity are outlined with it.
@@ -630,7 +718,7 @@ namespace atmos::editor
 
         ApplySceneCamera();
 
-        if (path.extension() == ".json" && automationScreenshot_.empty())
+        if (path.extension() == ".json" && !IsAutomated())
         {
             prefs_.AddRecentScene(path);
             prefs_.Save(paths_.prefsFile);

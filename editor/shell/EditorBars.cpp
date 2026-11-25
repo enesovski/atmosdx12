@@ -144,7 +144,7 @@ namespace atmos::editor
 
             if (console.GetUnseenErrors() > 0)
             {
-                const std::string label = std::format("{} {}", std::string(Icon::Error), console.GetUnseenErrors());
+                const std::string label = std::format("{} {}", Icon::Error.utf8, console.GetUnseenErrors());
                 ImGui::PushStyleColor(ImGuiCol_Text, colors.error);
                 openConsole = ImGui::SmallButton(label.c_str());
                 ImGui::PopStyleColor();

@@ -22,9 +22,9 @@ hold.
 | 4 | Editor UI: docking, hierarchy, inspector, render settings, view modes | ✅ done ([plan and decisions](docs/phase-4-plan.md)) |
 | 5 | Image quality foundation: motion vectors, TAA, HDR post, material quality | ✅ done ([decisions](docs/phase-5-plan.md)) |
 | 6 | Screen-space lighting: GTAO, SSR, reflection probes, contact shadows | ✅ done ([plan and decisions](docs/phase-6-plan.md)) |
-| 7 | Ray tracing: RT shadows, AO, reflections, reference path tracer | |
-| 8 | Global illumination: DDGI probes, SSGI fallback | |
-| 9 | Atmosphere and volumetrics | |
+| 7 | Ray tracing: RT shadows, AO, reflections, reference path tracer | ✅ done ([plan and decisions](docs/phase-7-plan.md), [how it works](docs/ray-tracing.md)) |
+| 8 | Global illumination: DDGI probes, SSGI fallback | ✅ done ([plan and decisions](docs/phase-8-plan.md)) |
+| 9 | Atmosphere and volumetrics | next |
 | 10 | Performance and scalability | |
 | 11 | Optional: ReSTIR, virtual shadow maps, HDR output, more test scenes | |
 
@@ -265,34 +265,56 @@ unsupported. Plan, decisions and verification: [docs/phase-6-plan.md](docs/phase
 **Done when:** the atrium floor shows stable reflections of the columns and curtains, arcades and curtain folds are
 occluded convincingly, and off-screen reflections fall back to probes without visible seams.
 
-## Phase 7: ray tracing
+## Phase 7: ray tracing ✅ done
+
+**Differences from the plan below** (details in [docs/phase-7-plan.md](docs/phase-7-plan.md)):
+
+- **Shadows:** the sun plus three local lights share one RGBA mask; other lights keep shadow maps.
+- **Hit lighting** tests every local light (no world-space light grid yet).
+- **Reflections** above the RT roughness cutoff use probes and sky, not SSR; the cutoff defaults to 0.6.
+- **Path tracer:** a view mode, without MIS (the sun and lights arrive through next-event estimation only).
+- **Not built:** the A/B difference mode and committed reference shots.
+- **Result:** the RT effects cost 5.76 ms at 1920x991 on an RTX 4060 Laptop, and are steadier than the raster
+  frame with a still camera. The path tracer converges as 1/sqrt(samples).
 
 DXR 1.1 with inline ray queries in compute, so ray-traced effects reuse the bindless vertex pulling and material
-code already in place. Every effect has an on/off switch with the Phase 6 technique as its fallback.
+code already in place. Ray tracing is optional at runtime: every effect has an on/off switch with the Phase 6
+technique as its fallback, and a GPU without DXR 1.1 runs the Phase 6 frame. Planned in detail, with decisions and
+a GPU budget: [docs/phase-7-plan.md](docs/phase-7-plan.md).
 
 **Steps:**
 
-1. **Acceleration structures:**
-   - a BLAS per mesh, built after upload (compacted)
-   - a TLAS rebuilt per frame from the scene's instances
-   - instance → geometry/material lookup for hit shading
-   - alpha-tested geometry handled in the ray query
-2. **Hit shading library:** fetch the hit's vertex attributes and material, then light it with the existing
-   `SurfaceLighting` code (sun, clustered lights, sky).
-3. **Ray-traced shadows:** soft sun shadows from a sun-disk cone and soft local-light shadows, with a denoiser.
-   Cascades remain as the fallback.
-4. **Ray-traced ambient occlusion** with a temporal and spatial denoiser.
-5. **Ray-traced reflections:**
-   - one ray per pixel at most, GGX-sampled, with hit lighting
-   - a denoiser (SVGF/ReBLUR-style; NVIDIA NRD as an alternative)
-   - SSR or probes for rough surfaces when budget-limited
-6. **Reference path tracer:** a progressive, unbiased render mode in the viewport. It is the ground truth that every
-   real-time effect is compared against in A/B screenshots.
+0. **Motion tooling:** scripted camera paths (`--camera-path`) and frame-sequence capture, to verify the temporal
+   stability Phase 6 could not check and that every RT denoiser depends on.
+1. **DXR plumbing:** `ID3D12Device5`/`ID3D12GraphicsCommandList4`, a tier check with graceful fallback, and
+   acceleration-structure accesses in the render graph.
+2. **Acceleration structures:**
+   - a BLAS per mesh (one geometry per submesh), built after upload and compacted
+   - a TLAS rebuilt per frame from `GpuScene`'s draws; `InstanceID` + `GeometryIndex()` find the hit's `DrawData`
+   - alpha-tested geometry handled in the ray query's candidate loop
+3. **Hit shading library:** vertex fetch, ray-cone texture LOD, and the shared `SurfaceLighting` code in a
+   world-space mode (sun visibility ray, world-space light grid, probes and sky).
+4. **Ray-traced shadows:** soft sun shadows from the sun's angular size and up to 4 soft local-light shadows, with
+   a temporal + a-trous denoiser. Cascades and the atlas remain as the fallback.
+5. **Ray-traced ambient occlusion** with the same denoiser, keeping bent normals and specular occlusion.
+6. **Ray-traced reflections:** half-resolution GGX rays with hit lighting, written in the SSR trace's layout so
+   SSR's resolve and temporal filters denoise them; SSR and probes above the RT roughness cutoff.
+7. **Reference path tracer:** a progressive, unbiased render mode in the viewport (NEE + MIS, the engine's own BRDF
+   and sky). It is the ground truth that every real-time effect is compared against in A/B screenshots.
+8. **Comparison tooling:** a per-pixel difference mode in the A/B split and a saved set of reference shots.
 
 **Done when:** RT shadows, AO and reflections each toggle against their raster fallbacks; the path tracer converges
 on Sponza; and the real-time RT effects fit within 6 ms at 1080p on an RTX 4060 with temporally stable denoising.
 
-## Phase 8: global illumination
+## Phase 8: global illumination ✅ done
+
+**Result** (details in [docs/phase-8-plan.md](docs/phase-8-plan.md)): a 25 x 11 x 16 DDGI volume over Sponza costs
+1.58 ms and brings the image within 2-3% of the path tracer's brightness (RMS error 18 instead of 60 out of 255 at
+the default camera). Without ray tracing, SSGI over the sky SH is the fallback. Sun-move convergence was estimated
+(about 0.7 s), not measured.
+
+**Differences from the plan below:** SSGI is only the fallback, not a detail layer over the probes; the comparison
+with the path tracer used screenshots, not an editor UI.
 
 Dynamic diffuse GI, so sunlight bouncing off the atrium floor lights the arcades and the curtains bleed color.
 
@@ -307,6 +329,15 @@ Dynamic diffuse GI, so sunlight bouncing off the atrium floor lights the arcades
 3. **Screen-space GI** as the non-RT fallback, and for small-scale detail on top of the probes.
 4. **GI debug:** probe visualization, irradiance-only view, and a comparison against the path tracer.
 5. **Emissive surfaces** contribute through the probe rays.
+6. **Feed the rest of the pipeline:** reflection-probe captures and transparents read DDGI irradiance instead of
+   the sky SH, and RT reflection hits use it for their diffuse bounce.
+
+**Carried over from Phases 6 and 7:**
+
+- The main visible error today is the arcades: diffuse ambient still comes from the unoccluded sky SH, and GTAO's
+  1 m radius cannot fix it. DDGI's sky visibility is the fix, and Phase 7's arcade reference shot is the measure.
+- **Non-RT fallback is an open decision** for this phase's plan: DDGI probes updated from low-resolution raster
+  cube captures (reusing the reflection-probe capture path), or SSGI plus the sky alone.
 
 **Done when:** with only the sun, the arcades are lit by bounce light that matches the path-traced reference closely,
 there are no visible light leaks through Sponza's walls, and the GI updates within a second when the sun moves.
@@ -322,6 +353,7 @@ atrium.
    - transmittance, multiple-scattering and sky-view LUTs
    - an aerial-perspective froxel volume
    - sun and sky color from transmittance, feeding IBL, probes and GI
+   - the same sky function as the path tracer's environment, so the reference stays exact
 2. **Volumetric fog** (Wronski 2014 / Hillaire 2015):
    - froxels lit by the sun shadow map (or RT shadows) and the clustered lights
    - temporal reprojection
@@ -341,7 +373,7 @@ Sponza atrium that stay stable in motion.
    - an async compute queue, so RT, GI and fog overlap with shadows and the GBuffer
    - enhanced barriers
 2. **Persistent GPU scene:** instance and material data resident on the GPU and updated by deltas, plus a unified
-   geometry buffer.
+   geometry buffer. The TLAS updates its instances from the same deltas instead of rebuilding every frame.
 3. **GPU culling:**
    - per-instance frustum culling
    - two-phase Hi-Z occlusion
@@ -349,6 +381,9 @@ Sponza atrium that stay stable in motion.
 4. **Parallel CPU:** a job system, parallel command recording per graph pass, and Tracy for CPU zones.
 5. **Scalability:** quality presets mapped to every feature's settings, an offline shader compile step and an
    on-disk PSO cache for Release.
+6. **Image regression:** a script that renders Phase 7's reference camera set with `--screenshot` and compares it
+   with the saved images (FLIP or a plain error threshold). The project has no tests or CI, so this is the check
+   that optimizations change performance, not the picture.
 
 **Done when:** Sponza at the "High" preset with RT and GI runs under 16 ms at 1080p on an RTX 4060, async compute
 overlap is visible in the profiler, transient memory drops measurably with aliasing, and Release starts with no

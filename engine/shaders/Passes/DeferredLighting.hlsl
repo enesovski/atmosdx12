@@ -1,10 +1,8 @@
 #include "Lighting/SurfaceLighting.hlsli"
 #include "Scene/GBuffer.hlsli"
 
-// Lights every GBuffer pixel: direct light (sun with cascaded shadows, clustered local lights, contact
-// shadows) plus indirect light (sky irradiance with GTAO, SSR over probes over sky). Adds into scene
-// color, which already holds emissive; sky pixels (depth 0) are left untouched. Probe captures run
-// this pass too, with LightingFlagProbeCapture and no screen-space inputs.
+// Lights every GBuffer pixel and adds into scene color (which holds emissive); sky pixels are
+// skipped. Probe captures run it too, with LightingFlagProbeCapture and no screen-space inputs.
 
 // Mirrors DeferredLightingConstants in DeferredLightingPass.cpp.
 struct DeferredLightingConstants
@@ -34,15 +32,22 @@ float3 VisualizeMotion(float2 velocityUv)
     return rgb * saturate(length(pixels) / 16.0);
 }
 
-// Half-resolution GTAO (world bent normal, AO) at a full-resolution pixel: the 2x2 nearest
-// half-resolution texels (each sampled at full pixel 2i) with bilinear weights times depth similarity,
-// so occlusion does not bleed across depth edges.
+// Upsamples half-resolution GTAO: the 2x2 nearest texels, bilinear weights times depth similarity
+// so occlusion does not bleed across edges.
 float4 UpsampleAmbientOcclusion(Texture2D<float> depthTexture, uint2 pixel, float linearDepth)
 {
     Texture2D<float4> ambientOcclusion = ResourceDescriptorHeap[Lighting.ambientOcclusionIndex];
     uint2 halfSize;
     ambientOcclusion.GetDimensions(halfSize.x, halfSize.y);
     int2 fullMax = int2(View.viewportSize) - 1;
+
+    // Ray-traced AO is already at full resolution.
+    if (halfSize.x >= uint(View.viewportSize.x))
+    {
+        float4 value = ambientOcclusion[pixel];
+        value.xyz = normalize(value.xyz + 1e-5);
+        return value;
+    }
 
     float2 position = pixel * 0.5;
     int2 base = int2(floor(position));
@@ -95,6 +100,14 @@ IndirectInputs LoadIndirectInputs(Surface surface, Texture2D<float> depthTexture
             inputs.bentNormal = surface.normal;
     }
 
+    if (Lighting.ssgiIndex != NoResource)
+    {
+        Texture2D<float4> ssgi = ResourceDescriptorHeap[Lighting.ssgiIndex];
+        float4 value = ssgi[pixel];
+        inputs.ssgiRadiance = value.rgb;
+        inputs.ssgiConfidence = saturate(value.a);
+    }
+
     if (Lighting.reflectionIndex != NoResource)
     {
         Texture2D<float4> reflections = ResourceDescriptorHeap[Lighting.reflectionIndex];
@@ -127,6 +140,14 @@ float3 GetDebugColor(GBufferData gbuffer, Surface surface, IndirectInputs inputs
             float3 tint = viewDepth <= Lighting.cascadeSplits[Lighting.cascadeCount - 1] ? cascadeColors[SelectCascade(viewDepth)] : 0.5;
             return tint * lerp(0.2, 1.0, shadow);
         }
+        case DebugViewRayTracedShadows:
+        {
+            if (Lighting.rtShadowMaskIndex == NoResource)
+                return 0.0;
+
+            Texture2D<float4> mask = ResourceDescriptorHeap[Lighting.rtShadowMaskIndex];
+            return mask[uint2(pixel)].x;  // sun visibility
+        }
         case DebugViewLightComplexity:
         {
             uint clusterIndex = GetClusterIndex(GetClusterCoordinate(pixel, viewDepth));
@@ -142,7 +163,7 @@ bool IsLitView(uint debugView)
 {
     return debugView == DebugViewLit || debugView == DebugViewLightingOnly || debugView == DebugViewExposure ||
            debugView == DebugViewDirectLighting || debugView == DebugViewIndirectLighting ||
-           debugView == DebugViewReflections;
+           debugView == DebugViewReflections || debugView == DebugViewGlobalIllumination;
 }
 
 [numthreads(8, 8, 1)]
@@ -167,7 +188,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     float viewDepth = GetViewDepth(worldPosition);
     RWTexture2D<float4> sceneColor = ResourceDescriptorHeap[Constants.sceneColorUav];
 
-    // Lighting Only: mid-grey dielectric albedo and no emissive, as in Unreal's view mode.
+    // Lighting Only: mid-grey dielectric albedo and no emissive.
     bool lightingOnly = Lighting.debugView == DebugViewLightingOnly;
     float3 baseColor = lightingOnly ? 0.5 : gbuffer.baseColor;
     float metallic = lightingOnly ? 0.0 : gbuffer.metallic;
@@ -202,6 +223,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         case DebugViewDirectLighting:   sceneColor[id.xy] = float4(direct, 1.0); return;
         case DebugViewIndirectLighting: sceneColor[id.xy] = float4(indirect.diffuse + indirect.specular, 1.0); return;
         case DebugViewReflections:      sceneColor[id.xy] = float4(indirect.reflectedRadiance, 1.0); return;
+        case DebugViewGlobalIllumination: sceneColor[id.xy] = float4(indirect.irradiance, 1.0); return;
         default:                        break;
     }
 

@@ -179,6 +179,8 @@ namespace atmos
             gpu.spotScale = light.type == RenderLightType::Spot ? spotScale : 0.0f;
             gpu.spotOffset = light.type == RenderLightType::Spot ? -cosOuter * spotScale : 1.0f;
             gpu.shadowViewIndex = NoShadowView;
+            gpu.sourceRadius = light.sourceRadius;
+            gpu.rtShadowChannel = NoShadowView;
         }
 
         if (!scene.settings.localShadows)
@@ -246,6 +248,36 @@ namespace atmos
         }
     }
 
+    std::array<uint32_t, RayTracedShadowLights> LightSetup::AssignRayTracedShadows(const RenderScene& scene,
+                                                                                   const XMFLOAT3& eye)
+    {
+        std::vector<uint32_t> casters;
+
+        for (uint32_t i = 0; i < lights_.size(); ++i)
+        {
+            if (scene.lights[i].castsShadows)
+                casters.push_back(i);
+        }
+
+        const XMVECTOR eyePosition = XMLoadFloat3(&eye);
+        auto distanceSquared = [&](uint32_t light) {
+            return XMVectorGetX(XMVector3LengthSq(XMLoadFloat3(&lights_[light].position) - eyePosition));
+        };
+
+        std::ranges::sort(casters, [&](uint32_t a, uint32_t b) { return distanceSquared(a) < distanceSquared(b); });
+
+        std::array<uint32_t, RayTracedShadowLights> traced;
+        traced.fill(NoShadowView);
+
+        for (uint32_t channel = 0; channel < RayTracedShadowLights && channel < casters.size(); ++channel)
+        {
+            traced[channel] = casters[channel];
+            lights_[casters[channel]].rtShadowChannel = channel + 1;  // channel 0 is the sun
+        }
+
+        return traced;
+    }
+
     LightingConstants LightSetup::BuildConstants(const RenderScene& scene, uint32_t width, uint32_t height) const
     {
         const RenderSettings& settings = scene.settings;
@@ -285,6 +317,8 @@ namespace atmos
         // Screen-space inputs are bound by the deferred pass; probes by ResolveLightingConstants.
         constants.ambientOcclusionIndex = NoResource;
         constants.reflectionIndex = NoResource;
+        constants.rtShadowMaskIndex = NoResource;
+        constants.ssgiIndex = NoResource;
         constants.probeBufferIndex = NoResource;
         constants.probeCubeArrayIndex = NoResource;
         constants.contactShadowLength = settings.contactShadowLength;

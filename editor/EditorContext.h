@@ -63,6 +63,7 @@ namespace atmos::editor
         bool showLightRanges = true;  // for selected lights
         bool showSelectionOutline = true;
         bool wireframe = false;
+        bool showGiProbes = false;
         float screenPercentage = 100.0f;  // internal resolution; TAA upsamples to the panel size
     };
 

@@ -20,9 +20,8 @@ namespace atmos
         RGTexture velocity;  // screen-space motion (UV units, current - previous)
     };
 
-    // Writes material properties for deferred lighting (layout in shaders/Scene/GBuffer.hlsli),
-    // emissive straight into scene color, and motion vectors. Uses EQUAL depth against the prepass.
-    // Sky pixels keep a cleared velocity; TAA reprojects them from depth.
+    // Writes the GBuffer (shaders/Scene/GBuffer.hlsli), emissive into scene color, and motion
+    // vectors, with EQUAL depth. Sky velocity stays cleared; TAA reprojects it from depth.
     class GBufferPass
     {
     public:

@@ -6,6 +6,9 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <span>
+#include <string_view>
+#include <type_traits>
 #include <stdexcept>
 
 using nlohmann::json;
@@ -42,6 +45,7 @@ namespace atmos
             light.innerConeDegrees = node.value("innerConeDegrees", light.innerConeDegrees);
             light.outerConeDegrees = node.value("outerConeDegrees", light.outerConeDegrees);
             light.castsShadows = node.value("castsShadows", light.castsShadows);
+            light.sourceRadius = node.value("sourceRadius", light.sourceRadius);
             return light;
         }
 
@@ -53,6 +57,7 @@ namespace atmos
                 { "intensity", light.intensity },
                 { "range", light.range },
                 { "castsShadows", light.castsShadows },
+                { "sourceRadius", light.sourceRadius },
             };
 
             if (light.type == LightType::Spot)
@@ -108,99 +113,102 @@ namespace atmos
             };
         }
 
-        // Missing keys keep their defaults, so settings added later never break old files.
-        RenderSettings ReadRenderSettings(const json& node)
+        // Enum keys, indexed by the enum's value.
+        constexpr const char* ShadowFilterKeys[] = { "hard", "pcf" };
+        constexpr const char* AntiAliasingKeys[] = { "none", "taa" };
+        constexpr const char* ExposureModeKeys[] = { "manual", "auto" };
+        constexpr const char* TonemapperKeys[] = { "agx", "agx-punchy", "aces" };
+
+        // Every saved setting and its key; reading and writing both walk this list.
+        template <typename Settings, typename Visitor>
+        void VisitRenderSettings(Settings& s, Visitor&& field)
         {
-            RenderSettings s;
-            s.sunShadows = node.value("sunShadows", s.sunShadows);
-            s.shadowDistance = node.value("shadowDistance", s.shadowDistance);
-            s.cascadeSplitLambda = node.value("cascadeSplitLambda", s.cascadeSplitLambda);
-            s.cascadeResolution = node.value("cascadeResolution", s.cascadeResolution);
-            s.shadowFilter = node.value("shadowFilter", std::string("pcf")) == "hard" ? ShadowFilter::Hard
-                                                                                      : ShadowFilter::Pcf3x3;
-            s.shadowNormalOffset = node.value("shadowNormalOffset", s.shadowNormalOffset);
-            s.localShadows = node.value("localShadows", s.localShadows);
-            s.maxShadowedLights = node.value("maxShadowedLights", s.maxShadowedLights);
-            s.imageBasedLighting = node.value("imageBasedLighting", s.imageBasedLighting);
-            s.ambientIntensity = node.value("ambientIntensity", s.ambientIntensity);
-            s.reflectionIntensity = node.value("reflectionIntensity", s.reflectionIntensity);
-            s.antiAliasing = node.value("antiAliasing", std::string("taa")) == "none" ? AntiAliasing::None
-                                                                                      : AntiAliasing::Temporal;
-            s.ambientOcclusion = node.value("ambientOcclusion", s.ambientOcclusion);
-            s.aoRadius = node.value("aoRadius", s.aoRadius);
-            s.aoPower = node.value("aoPower", s.aoPower);
-            s.specularOcclusion = node.value("specularOcclusion", s.specularOcclusion);
-            s.screenSpaceReflections = node.value("screenSpaceReflections", s.screenSpaceReflections);
-            s.ssrMaxRoughness = node.value("ssrMaxRoughness", s.ssrMaxRoughness);
-            s.ssrThickness = node.value("ssrThickness", s.ssrThickness);
-            s.reflectionProbes = node.value("reflectionProbes", s.reflectionProbes);
-            s.contactShadows = node.value("contactShadows", s.contactShadows);
-            s.contactShadowLength = node.value("contactShadowLength", s.contactShadowLength);
-            s.specularAntiAliasing = node.value("specularAntiAliasing", s.specularAntiAliasing);
-            s.multiScatterSpecular = node.value("multiScatterSpecular", s.multiScatterSpecular);
-            s.exposureMode = node.value("exposureMode", std::string("auto")) == "manual" ? ExposureMode::Manual
-                                                                                         : ExposureMode::Auto;
-            s.exposureCompensation = node.value("exposureCompensation", s.exposureCompensation);
-            s.autoExposureMinEV = node.value("autoExposureMinEV", s.autoExposureMinEV);
-            s.autoExposureMaxEV = node.value("autoExposureMaxEV", s.autoExposureMaxEV);
-            s.exposureSpeedUp = node.value("exposureSpeedUp", s.exposureSpeedUp);
-            s.exposureSpeedDown = node.value("exposureSpeedDown", s.exposureSpeedDown);
-            s.bloom = node.value("bloom", s.bloom);
-            s.bloomIntensity = node.value("bloomIntensity", s.bloomIntensity);
-            const std::string tonemapper = node.value("tonemapper", std::string("agx-punchy"));
-            s.tonemapper = tonemapper == "aces" ? Tonemapper::Aces
-                         : tonemapper == "agx"  ? Tonemapper::AgX
-                                                : Tonemapper::AgXPunchy;
-            s.whiteBalanceKelvin = node.value("whiteBalanceKelvin", s.whiteBalanceKelvin);
-            s.whiteBalanceTint = node.value("whiteBalanceTint", s.whiteBalanceTint);
-            s.saturation = node.value("saturation", s.saturation);
-            s.contrast = node.value("contrast", s.contrast);
-            return s;
+            field("antiAliasing", s.antiAliasing, AntiAliasingKeys);
+            field("sunShadows", s.sunShadows);
+            field("shadowDistance", s.shadowDistance);
+            field("cascadeSplitLambda", s.cascadeSplitLambda);
+            field("cascadeResolution", s.cascadeResolution);
+            field("shadowFilter", s.shadowFilter, ShadowFilterKeys);
+            field("shadowNormalOffset", s.shadowNormalOffset);
+            field("localShadows", s.localShadows);
+            field("maxShadowedLights", s.maxShadowedLights);
+            field("imageBasedLighting", s.imageBasedLighting);
+            field("ambientIntensity", s.ambientIntensity);
+            field("reflectionIntensity", s.reflectionIntensity);
+            field("ambientOcclusion", s.ambientOcclusion);
+            field("aoRadius", s.aoRadius);
+            field("aoPower", s.aoPower);
+            field("specularOcclusion", s.specularOcclusion);
+            field("screenSpaceReflections", s.screenSpaceReflections);
+            field("ssrMaxRoughness", s.ssrMaxRoughness);
+            field("ssrThickness", s.ssrThickness);
+            field("reflectionProbes", s.reflectionProbes);
+            field("contactShadows", s.contactShadows);
+            field("contactShadowLength", s.contactShadowLength);
+            field("rayTracedShadows", s.rayTracedShadows);
+            field("rayTracedAmbientOcclusion", s.rayTracedAmbientOcclusion);
+            field("rayTracedReflections", s.rayTracedReflections);
+            field("rtReflectionMaxRoughness", s.rtReflectionMaxRoughness);
+            field("rtDenoiser", s.rtDenoiser);
+            field("globalIllumination", s.globalIllumination);
+            field("giProbeSpacing", s.giProbeSpacing);
+            field("giRaysPerProbe", s.giRaysPerProbe);
+            field("giHysteresis", s.giHysteresis);
+            field("giProbeRelocation", s.giProbeRelocation);
+            field("screenSpaceGlobalIllumination", s.screenSpaceGlobalIllumination);
+            field("pathTracerMaxBounces", s.pathTracerMaxBounces);
+            field("pathTracerMaxSamples", s.pathTracerMaxSamples);
+            field("specularAntiAliasing", s.specularAntiAliasing);
+            field("multiScatterSpecular", s.multiScatterSpecular);
+            field("exposureMode", s.exposureMode, ExposureModeKeys);
+            field("exposureCompensation", s.exposureCompensation);
+            field("autoExposureMinEV", s.autoExposureMinEV);
+            field("autoExposureMaxEV", s.autoExposureMaxEV);
+            field("exposureSpeedUp", s.exposureSpeedUp);
+            field("exposureSpeedDown", s.exposureSpeedDown);
+            field("bloom", s.bloom);
+            field("bloomIntensity", s.bloomIntensity);
+            field("tonemapper", s.tonemapper, TonemapperKeys);
+            field("whiteBalanceKelvin", s.whiteBalanceKelvin);
+            field("whiteBalanceTint", s.whiteBalanceTint);
+            field("saturation", s.saturation);
+            field("contrast", s.contrast);
         }
 
-        json WriteRenderSettings(const RenderSettings& s)
+        // Missing or unknown values keep their defaults, so old files always load.
+        RenderSettings ReadRenderSettings(const json& node)
         {
-            return {
-                { "sunShadows", s.sunShadows },
-                { "shadowDistance", s.shadowDistance },
-                { "cascadeSplitLambda", s.cascadeSplitLambda },
-                { "cascadeResolution", s.cascadeResolution },
-                { "shadowFilter", s.shadowFilter == ShadowFilter::Hard ? "hard" : "pcf" },
-                { "shadowNormalOffset", s.shadowNormalOffset },
-                { "localShadows", s.localShadows },
-                { "maxShadowedLights", s.maxShadowedLights },
-                { "imageBasedLighting", s.imageBasedLighting },
-                { "ambientIntensity", s.ambientIntensity },
-                { "reflectionIntensity", s.reflectionIntensity },
-                { "antiAliasing", s.antiAliasing == AntiAliasing::None ? "none" : "taa" },
-                { "ambientOcclusion", s.ambientOcclusion },
-                { "aoRadius", s.aoRadius },
-                { "aoPower", s.aoPower },
-                { "specularOcclusion", s.specularOcclusion },
-                { "screenSpaceReflections", s.screenSpaceReflections },
-                { "ssrMaxRoughness", s.ssrMaxRoughness },
-                { "ssrThickness", s.ssrThickness },
-                { "reflectionProbes", s.reflectionProbes },
-                { "contactShadows", s.contactShadows },
-                { "contactShadowLength", s.contactShadowLength },
-                { "specularAntiAliasing", s.specularAntiAliasing },
-                { "multiScatterSpecular", s.multiScatterSpecular },
-                { "exposureMode", s.exposureMode == ExposureMode::Manual ? "manual" : "auto" },
-                { "exposureCompensation", s.exposureCompensation },
-                { "autoExposureMinEV", s.autoExposureMinEV },
-                { "autoExposureMaxEV", s.autoExposureMaxEV },
-                { "exposureSpeedUp", s.exposureSpeedUp },
-                { "exposureSpeedDown", s.exposureSpeedDown },
-                { "bloom", s.bloom },
-                { "bloomIntensity", s.bloomIntensity },
-                { "tonemapper", s.tonemapper == Tonemapper::Aces ? "aces"
-                              : s.tonemapper == Tonemapper::AgX  ? "agx"
-                                                                 : "agx-punchy" },
-                { "whiteBalanceKelvin", s.whiteBalanceKelvin },
-                { "whiteBalanceTint", s.whiteBalanceTint },
-                { "saturation", s.saturation },
-                { "contrast", s.contrast },
-            };
+            RenderSettings settings;
+            VisitRenderSettings(settings, [&]<typename T>(const char* key, T& value, std::span<const char* const> names = {}) {
+                if (!node.contains(key))
+                    return;
+
+                if constexpr (std::is_enum_v<T>)
+                {
+                    const std::string name = node.at(key).get<std::string>();
+                    const auto found = std::ranges::find(names, std::string_view(name));
+
+                    if (found != names.end())
+                        value = static_cast<T>(found - names.begin());
+                }
+                else
+                {
+                    value = node.at(key).get<T>();
+                }
+            });
+            return settings;
+        }
+
+        json WriteRenderSettings(const RenderSettings& settings)
+        {
+            json node = json::object();
+            VisitRenderSettings(settings, [&]<typename T>(const char* key, const T& value, std::span<const char* const> names = {}) {
+                if constexpr (std::is_enum_v<T>)
+                    node[key] = names[static_cast<size_t>(value)];
+                else
+                    node[key] = value;
+            });
+            return node;
         }
     }
 
@@ -228,6 +236,7 @@ namespace atmos
             target.sunAzimuthDegrees = environment.value("sunAzimuthDegrees", target.sunAzimuthDegrees);
             target.sunElevationDegrees = environment.value("sunElevationDegrees", target.sunElevationDegrees);
             target.sunIntensity = environment.value("sunIntensity", target.sunIntensity);
+            target.sunAngularDiameterDegrees = environment.value("sunAngularDiameterDegrees", target.sunAngularDiameterDegrees);
             // Before exposure moved into the render settings it was a linear multiplier here.
             if (environment.contains("exposure"))
                 scene.renderSettings.exposureCompensation = std::log2(std::max(environment.value("exposure", 1.0f), 1e-3f));
@@ -294,6 +303,7 @@ namespace atmos
             { "sunAzimuthDegrees", scene.environment.sunAzimuthDegrees },
             { "sunElevationDegrees", scene.environment.sunElevationDegrees },
             { "sunIntensity", scene.environment.sunIntensity },
+            { "sunAngularDiameterDegrees", scene.environment.sunAngularDiameterDegrees },
         };
         root["camera"] = WriteCamera(scene.camera);
         root["renderSettings"] = WriteRenderSettings(scene.renderSettings);

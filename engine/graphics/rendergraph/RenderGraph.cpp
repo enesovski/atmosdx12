@@ -76,6 +76,18 @@ namespace atmos
         return buffer;
     }
 
+    RGBuffer RGBuilder::BuildAccelerationStructure(RGBuffer buffer)
+    {
+        graph_.AddAccess(passIndex_, buffer.index, RenderGraph::Access::AccelerationStructureBuild, LoadOp::Load, All);
+        return buffer;
+    }
+
+    RGBuffer RGBuilder::ReadAccelerationStructure(RGBuffer buffer)
+    {
+        graph_.AddAccess(passIndex_, buffer.index, RenderGraph::Access::AccelerationStructureRead, LoadOp::Load, All);
+        return buffer;
+    }
+
     RGTexture RGBuilder::CopySource(RGTexture texture)
     {
         graph_.AddAccess(passIndex_, texture.index, RenderGraph::Access::CopySource, LoadOp::Load, All);
@@ -134,7 +146,8 @@ namespace atmos
     bool RenderGraph::Writes(const PassAccess& access)
     {
         return access.access == Access::ColorWrite || access.access == Access::DepthWrite ||
-               access.access == Access::ReadWrite || access.access == Access::CopyDestination;
+               access.access == Access::ReadWrite || access.access == Access::CopyDestination ||
+               access.access == Access::AccelerationStructureBuild;
     }
 
     bool RenderGraph::OverwritesWholeResource(const PassAccess& access)
@@ -167,9 +180,8 @@ namespace atmos
         }
     }
 
-    // Walks passes backwards. A resource is "needed" if a later live pass reads it (or it is
-    // imported). A pass lives if it has side effects or writes something needed. A whole-resource
-    // overwrite ends the need for earlier writers.
+    // Backwards walk: a pass lives if it has side effects or writes a resource a later live pass
+    // reads (or an import). A whole-resource overwrite ends the need for earlier writers.
     void RenderGraph::CullPasses()
     {
         std::vector<bool> needed(resources_.size(), false);
@@ -227,6 +239,10 @@ namespace atmos
 
                 if (resource.isBuffer)
                 {
+                    if (access.access == Access::AccelerationStructureBuild ||
+                        access.access == Access::AccelerationStructureRead)
+                        continue;
+
                     const BufferUsage usage = access.access == Access::ReadWrite ? BufferUsage::UnorderedAccess
                                                                                  : BufferUsage::ShaderResource;
                     resource.bufferDesc.usage = resource.bufferDesc.usage | usage;
@@ -243,7 +259,9 @@ namespace atmos
                     case Access::DepthRead:  usage = usage | TextureUsage::DepthStencil; break;
                     case Access::ReadWrite:  usage = usage | TextureUsage::UnorderedAccess; break;
                     case Access::CopySource:
-                    case Access::CopyDestination: break;
+                    case Access::CopyDestination:
+                    case Access::AccelerationStructureBuild:
+                    case Access::AccelerationStructureRead: break;
                 }
             }
         }
@@ -280,6 +298,17 @@ namespace atmos
         {
             Resource& resource = Resolve(access.resource);
             D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON;
+
+            // No transitions: order after the last build with a UAV barrier.
+            if (access.access == Access::AccelerationStructureBuild || access.access == Access::AccelerationStructureRead)
+            {
+                if (resource.lastAccessWasUav)
+                    commands.UavBarrier(resource.buffer->GetResource());
+
+                resource.lastAccessWasUav = access.access == Access::AccelerationStructureBuild;
+                resource.usedThisFrame = true;
+                continue;
+            }
 
             switch (access.access)
             {
@@ -403,7 +432,7 @@ namespace atmos
     std::vector<std::string> RenderGraph::DescribeAccesses(const Pass& pass) const
     {
         static constexpr const char* AccessNames[] = { "read", "color", "depth-write", "depth-read", "uav", "copy-src",
-                                                       "copy-dst" };
+                                                       "copy-dst", "as-build", "as-read" };
         static constexpr const char* LoadOpNames[] = { "load", "clear", "dont-care" };
 
         std::vector<std::string> accesses;

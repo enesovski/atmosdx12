@@ -4,9 +4,7 @@
 #include "Lighting/BRDF.hlsli"
 #include "Lighting/LightingCommon.hlsli"
 
-// Sky lighting: diffuse from 3rd-order spherical harmonics (Ramamoorthi & Hanrahan 2001). Specular
-// comes from GGX-prefiltered cube maps (sky and probes, Lighting/ReflectionProbes.hlsli) scaled by the
-// split-sum BRDF LUT (Karis 2013); SurfaceLighting.hlsli combines them.
+// Sky lighting: diffuse from 3rd-order SH; specular from prefiltered cubes and the split-sum LUT.
 
 // The nine SH basis functions for a unit direction.
 void EvaluateSHBasis(float3 n, out float basis[9])

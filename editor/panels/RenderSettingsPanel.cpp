@@ -5,12 +5,14 @@
 
 #include "graphics/Renderer.h"
 
-#include <array>
+#include <string>
 
 namespace atmos::editor
 {
     namespace
     {
+        using RS = RenderSettings;
+
         struct QualityPreset
         {
             const char* name;
@@ -34,32 +36,24 @@ namespace atmos::editor
         constexpr const char* ExposureModeNames[] = { "Manual", "Auto (histogram)" };
         constexpr const char* TonemapperNames[] = { "AgX", "AgX Punchy", "ACES" };
 
-        // Right-click menu of a category header; returns true when the category was reset.
-        bool ResetMenu(const char* id)
-        {
-            bool reset = false;
-
-            if (ImGui::BeginPopup(id))
-            {
-                reset = ImGui::MenuItem("Reset to Defaults");
-                ImGui::EndPopup();
-            }
-
-            return reset;
-        }
-
-        // Draws a settings category whose right-click menu resets it to `defaults` via `reset`.
+        // A collapsible category: optional enable checkbox, body disabled while it is off, and a
+        // right-click "Reset to Defaults" that calls `reset`. Returns true when anything changed.
         template <typename Body, typename Reset>
-        bool Category(const char* label, const IconGlyph& icon, bool* enabled, const char* menuId, bool defaultOpen,
-                      Body&& body, Reset&& reset)
+        bool Category(const char* label, const IconGlyph& icon, bool* enabled, bool defaultOpen, Body&& body, Reset&& reset)
         {
-            const widgets::SectionState section = widgets::SectionHeader(label, icon, enabled, menuId, defaultOpen);
+            const std::string menuId = std::string(label) + "##Menu";
+            const widgets::SectionState section = widgets::SectionHeader(label, icon, enabled, menuId.c_str(), defaultOpen);
             bool changed = section.toggled;
 
-            if (ResetMenu(menuId))
+            if (ImGui::BeginPopup(menuId.c_str()))
             {
-                reset();
-                changed = true;
+                if (ImGui::MenuItem("Reset to Defaults"))
+                {
+                    reset();
+                    changed = true;
+                }
+
+                ImGui::EndPopup();
             }
 
             if (section.open)
@@ -95,21 +89,11 @@ namespace atmos::editor
             settings.maxShadowedLights = preset.maxShadowedLights;
         }
 
-    }
-
-    RenderSettingsPanel::RenderSettingsPanel() : Panel("Render Settings", Icon::RenderSettings)
-    {
-    }
-
-    void RenderSettingsPanel::DrawContent(EditorContext& context)
-    {
-        RenderSettings& settings = context.document.GetScene().renderSettings;
-        const RenderSettings defaults;
-        bool changed = false;
-
-        // Quality preset
+        bool DrawQualityPreset(RenderSettings& settings)
         {
             const int preset = FindPreset(settings);
+            bool changed = false;
+
             ImGui::AlignTextToFramePadding();
             ImGui::TextUnformatted("Quality");
             ImGui::SameLine();
@@ -130,145 +114,147 @@ namespace atmos::editor
             }
 
             widgets::Tooltip("Sets shadow resolution, filtering, distance and shadowed-light count together");
+            return changed;
         }
 
+        // Ray-traced replacements for the raster effects, and the path tracer. Without DXR 1.1 the
+        // settings stay editable (they are saved with the scene) but have no effect.
+        template <typename Reset>
+        bool DrawRayTracing(RenderSettings& settings, const RenderSettings& defaults, const RenderFrameStats& stats, Reset&& reset)
+        {
+            return Category("Ray Tracing", Icon::Sun, nullptr, true,
+                [&] {
+                    const SceneRenderStats& scene = stats.scene;
+                    bool edited = false;
+                    {
+                        PropertyGrid grid("RayTracing");
+
+                        if (!scene.rayTracingSupported)
+                        {
+                            grid.ReadOnly("Status", "Unavailable (needs DXR 1.1)");
+                            widgets::Tooltip("Every effect uses its raster technique: cascades, GTAO, SSR");
+                        }
+                        else
+                        {
+                            grid.ReadOnly("Scene", "%u BLAS, %u instances", scene.rayTracing.blasCount, scene.rayTracing.instances);
+                            grid.ReadOnly("Memory", "%.1f MB (%.1f MB before compaction)",
+                                          scene.rayTracing.blasBytes / 1048576.0, scene.rayTracing.blasBytesUncompacted / 1048576.0);
+                        }
+
+                        edited = grid.Bool("Shadows", settings.rayTracedShadows, defaults.rayTracedShadows,
+                                           "Soft shadows from the sun's disk and the three nearest shadow-casting lights; "
+                                           "replaces cascades and their atlas tiles");
+                        edited |= grid.Bool("Ambient occlusion", settings.rayTracedAmbientOcclusion,
+                                            defaults.rayTracedAmbientOcclusion,
+                                            "Replaces GTAO (uses the Ambient Occlusion radius); not limited to the screen");
+                        edited |= grid.Bool("Reflections", settings.rayTracedReflections, defaults.rayTracedReflections,
+                                            "Replaces the SSR trace: real rays, lit at the hit, so off-screen objects reflect");
+                        edited |= grid.Slider("Reflection max roughness", settings.rtReflectionMaxRoughness,
+                                              defaults.rtReflectionMaxRoughness, 0.05f, 1.0f, "%.2f", false,
+                                              "Rougher surfaces reflect probes and the sky only");
+                        edited |= grid.Bool("Denoiser", settings.rtDenoiser, defaults.rtDenoiser,
+                                            "Off shows the raw one-ray-per-pixel shadows and AO");
+                    }
+
+                    ImGui::SeparatorText("Path Tracer");
+                    PropertyGrid pathTracer("PathTracer");
+                    edited |= pathTracer.UInt("Max bounces", settings.pathTracerMaxBounces, defaults.pathTracerMaxBounces, 1, 32,
+                                              "Path length; Russian roulette ends most paths earlier");
+                    edited |= pathTracer.UInt("Samples", settings.pathTracerMaxSamples, defaults.pathTracerMaxSamples, 1, 65536,
+                                              "Accumulation stops at this many samples per pixel");
+                    pathTracer.ReadOnly("Accumulated", "%u (Path Tracing view mode)", scene.pathTracingSamples);
+                    return edited;
+                },
+                reset);
+        }
+    }
+
+    RenderSettingsPanel::RenderSettingsPanel() : Panel("Render Settings", Icon::RenderSettings)
+    {
+    }
+
+    void RenderSettingsPanel::DrawContent(EditorContext& context)
+    {
+        RenderSettings& settings = context.document.GetScene().renderSettings;
+        const RenderSettings defaults;
+        const RenderFrameStats& stats = context.renderer.GetFrameStats();
+
+        // reset(&RS::a, &RS::b) returns a callback that restores those members to their defaults.
+        auto reset = [&](auto... members) {
+            return [&settings, &defaults, members...] { ((settings.*members = defaults.*members), ...); };
+        };
+
+        bool changed = DrawQualityPreset(settings);
         ImGui::Spacing();
 
-        // Anti-aliasing
-        changed |= Category("Anti-Aliasing", Icon::Grid, nullptr, "AntiAliasingMenu", true,
+        changed |= Category("Anti-Aliasing", Icon::Grid, nullptr, true,
             [&] {
                 PropertyGrid grid("AntiAliasing");
-                auto method = static_cast<uint32_t>(settings.antiAliasing);
-                bool edited = grid.Enum("Method", method, AntiAliasingNames, static_cast<uint32_t>(defaults.antiAliasing),
-                                        "TAA jitters every frame and accumulates; it also upsamples a lower screen "
-                                        "percentage (viewport toolbar)");
-                settings.antiAliasing = static_cast<AntiAliasing>(method);
+                const bool edited = grid.Enum("Method", settings.antiAliasing, AntiAliasingNames, defaults.antiAliasing,
+                                              "TAA jitters every frame and accumulates; it also upsamples a lower screen "
+                                              "percentage (viewport toolbar)");
                 grid.ReadOnly("Screen percentage", "%.0f%% (viewport toolbar)", context.viewport.screenPercentage);
                 return edited;
             },
-            [&] { settings.antiAliasing = defaults.antiAliasing; });
+            reset(&RS::antiAliasing));
 
-        // Sun shadows
-        {
-            const widgets::SectionState section =
-                widgets::SectionHeader("Sun Shadows", Icon::Sun, &settings.sunShadows, "SunShadowsMenu");
-            changed |= section.toggled;
+        changed |= Category("Sun Shadows", Icon::Sun, &settings.sunShadows, true,
+            [&] {
+                PropertyGrid grid("SunShadows");
+                bool edited = grid.Slider("Distance", settings.shadowDistance, defaults.shadowDistance, 10.0f, 300.0f,
+                                          "%.0f m", false, "How far from the camera the cascades reach");
+                edited |= grid.Slider("Cascade split", settings.cascadeSplitLambda, defaults.cascadeSplitLambda, 0.0f, 1.0f,
+                                      "%.2f", false, "0 = even splits, 1 = logarithmic (sharper near the camera)");
+                edited |= grid.Choice("Resolution", settings.cascadeResolution, CascadeResolutions,
+                                      defaults.cascadeResolution, "Pixels per side of each of the 4 cascades");
+                edited |= grid.Enum("Filter", settings.shadowFilter, ShadowFilterNames, defaults.shadowFilter);
+                edited |= grid.Slider("Normal offset", settings.shadowNormalOffset, defaults.shadowNormalOffset, 0.0f, 5.0f,
+                                      "%.1f texels", false, "Pushes receivers along their normal to avoid acne");
+                return edited;
+            },
+            reset(&RS::sunShadows, &RS::shadowDistance, &RS::cascadeSplitLambda, &RS::cascadeResolution,
+                  &RS::shadowFilter, &RS::shadowNormalOffset));
 
-            if (ResetMenu("SunShadowsMenu"))
-            {
-                settings.sunShadows = defaults.sunShadows;
-                settings.shadowDistance = defaults.shadowDistance;
-                settings.cascadeSplitLambda = defaults.cascadeSplitLambda;
-                settings.cascadeResolution = defaults.cascadeResolution;
-                settings.shadowFilter = defaults.shadowFilter;
-                settings.shadowNormalOffset = defaults.shadowNormalOffset;
-                changed = true;
-            }
+        changed |= Category("Local Light Shadows", Icon::SpotLight, &settings.localShadows, true,
+            [&] {
+                PropertyGrid grid("LocalShadows");
+                const bool edited = grid.UInt("Max shadowed lights", settings.maxShadowedLights, defaults.maxShadowedLights,
+                                              0, 16, "Shadow-casting lights nearest the camera get atlas tiles first");
+                grid.ReadOnly("Atlas", "4096 px, 512 px tiles");
+                return edited;
+            },
+            reset(&RS::localShadows, &RS::maxShadowedLights));
 
-            if (section.open)
-            {
-                ImGui::BeginDisabled(!settings.sunShadows);
-                {
-                    PropertyGrid grid("SunShadows");
-                    changed |= grid.Slider("Distance", settings.shadowDistance, defaults.shadowDistance, 10.0f, 300.0f,
-                                           "%.0f m", false, "How far from the camera the cascades reach");
-                    changed |= grid.Slider("Cascade split", settings.cascadeSplitLambda, defaults.cascadeSplitLambda, 0.0f,
-                                           1.0f, "%.2f", false, "0 = even splits, 1 = logarithmic (sharper near the camera)");
-                    changed |= grid.Choice("Resolution", settings.cascadeResolution, CascadeResolutions,
-                                           defaults.cascadeResolution, "Pixels per side of each of the 4 cascades");
-
-                    auto filter = static_cast<uint32_t>(settings.shadowFilter);
-
-                    if (grid.Enum("Filter", filter, ShadowFilterNames, static_cast<uint32_t>(defaults.shadowFilter)))
-                    {
-                        settings.shadowFilter = static_cast<ShadowFilter>(filter);
-                        changed = true;
-                    }
-
-                    changed |= grid.Slider("Normal offset", settings.shadowNormalOffset, defaults.shadowNormalOffset, 0.0f,
-                                           5.0f, "%.1f texels", false, "Pushes receivers along their normal to avoid acne");
-                }
-
-                ImGui::EndDisabled();
-            }
-        }
-
-        // Local light shadows
-        {
-            const widgets::SectionState section =
-                widgets::SectionHeader("Local Light Shadows", Icon::SpotLight, &settings.localShadows, "LocalShadowsMenu");
-            changed |= section.toggled;
-
-            if (ResetMenu("LocalShadowsMenu"))
-            {
-                settings.localShadows = defaults.localShadows;
-                settings.maxShadowedLights = defaults.maxShadowedLights;
-                changed = true;
-            }
-
-            if (section.open)
-            {
-                ImGui::BeginDisabled(!settings.localShadows);
-                {
-                    PropertyGrid grid("LocalShadows");
-                    changed |= grid.UInt("Max shadowed lights", settings.maxShadowedLights, defaults.maxShadowedLights, 0, 16,
-                                         "Shadow-casting lights nearest the camera get atlas tiles first");
-                    grid.ReadOnly("Atlas", "4096 px, 512 px tiles");
-                }
-
-                ImGui::EndDisabled();
-            }
-        }
-
-        // Contact shadows
-        changed |= Category("Contact Shadows", Icon::Shadow, &settings.contactShadows, "ContactShadowsMenu", false,
+        changed |= Category("Contact Shadows", Icon::Shadow, &settings.contactShadows, false,
             [&] {
                 PropertyGrid grid("ContactShadows");
                 return grid.Slider("Length", settings.contactShadowLength, defaults.contactShadowLength, 0.05f, 1.0f,
                                    "%.2f m", false,
                                    "How far each pixel marches toward the sun and shadowed lights in screen space");
             },
+            reset(&RS::contactShadows, &RS::contactShadowLength));
+
+        changed |= Category("Sky Lighting", Icon::Globe, &settings.imageBasedLighting, true,
             [&] {
-                settings.contactShadows = defaults.contactShadows;
-                settings.contactShadowLength = defaults.contactShadowLength;
-            });
-
-        // Sky lighting
-        {
-            const widgets::SectionState section =
-                widgets::SectionHeader("Sky Lighting", Icon::Globe, &settings.imageBasedLighting, "SkyLightingMenu");
-            changed |= section.toggled;
-
-            if (ResetMenu("SkyLightingMenu"))
-            {
-                settings.imageBasedLighting = defaults.imageBasedLighting;
-                settings.ambientIntensity = defaults.ambientIntensity;
-                settings.reflectionIntensity = defaults.reflectionIntensity;
-                changed = true;
-            }
-
-            if (section.open)
-            {
-                ImGui::BeginDisabled(!settings.imageBasedLighting);
+                bool edited = false;
                 {
                     PropertyGrid grid("SkyLighting");
-                    changed |= grid.Slider("Diffuse intensity", settings.ambientIntensity, defaults.ambientIntensity, 0.0f,
-                                           3.0f, "%.2f", false, "Scales the sky's diffuse (irradiance) lighting");
-                    changed |= grid.Slider("Reflection intensity", settings.reflectionIntensity, defaults.reflectionIntensity,
-                                           0.0f, 3.0f, "%.2f", false, "Scales the sky's specular reflections");
+                    edited |= grid.Slider("Diffuse intensity", settings.ambientIntensity, defaults.ambientIntensity, 0.0f,
+                                          3.0f, "%.2f", false, "Scales the sky's diffuse (irradiance) lighting");
+                    edited |= grid.Slider("Reflection intensity", settings.reflectionIntensity,
+                                          defaults.reflectionIntensity, 0.0f, 3.0f, "%.2f", false,
+                                          "Scales the sky's specular reflections");
                 }
 
-                ImGui::EndDisabled();
-
-                if (ImGui::Button((std::string(Icon::Refresh) + "  Recapture Sky").c_str()))
+                if (ImGui::Button(widgets::IconLabel(Icon::Refresh, "Recapture Sky").c_str()))
                     context.renderer.RequestSkyLightRecapture();
 
                 widgets::Tooltip("The sky is captured automatically when the sun moves");
-            }
-        }
+                return edited;
+            },
+            reset(&RS::imageBasedLighting, &RS::ambientIntensity, &RS::reflectionIntensity));
 
-        // Ambient occlusion
-        changed |= Category("Ambient Occlusion", Icon::Shadow, &settings.ambientOcclusion, "AmbientOcclusionMenu", true,
+        changed |= Category("Ambient Occlusion", Icon::Shadow, &settings.ambientOcclusion, true,
             [&] {
                 PropertyGrid grid("AmbientOcclusion");
                 bool edited = grid.Slider("Radius", settings.aoRadius, defaults.aoRadius, 0.1f, 4.0f, "%.2f m", false,
@@ -279,15 +265,9 @@ namespace atmos::editor
                                     "Occludes probe and sky reflections by the bent-normal visibility cone");
                 return edited;
             },
-            [&] {
-                settings.ambientOcclusion = defaults.ambientOcclusion;
-                settings.aoRadius = defaults.aoRadius;
-                settings.aoPower = defaults.aoPower;
-                settings.specularOcclusion = defaults.specularOcclusion;
-            });
+            reset(&RS::ambientOcclusion, &RS::aoRadius, &RS::aoPower, &RS::specularOcclusion));
 
-        // Screen-space reflections
-        changed |= Category("Screen-Space Reflections", Icon::Image, &settings.screenSpaceReflections, "SsrMenu", true,
+        changed |= Category("Screen-Space Reflections", Icon::Image, &settings.screenSpaceReflections, true,
             [&] {
                 PropertyGrid grid("ScreenSpaceReflections");
                 bool edited = grid.Slider("Max roughness", settings.ssrMaxRoughness, defaults.ssrMaxRoughness, 0.05f, 1.0f,
@@ -296,52 +276,69 @@ namespace atmos::editor
                                       "How far behind a surface a ray still counts as hitting it");
                 return edited;
             },
+            reset(&RS::screenSpaceReflections, &RS::ssrMaxRoughness, &RS::ssrThickness));
+
+        changed |= Category("Reflection Probes", Icon::ReflectionProbe, &settings.reflectionProbes, true,
             [&] {
-                settings.screenSpaceReflections = defaults.screenSpaceReflections;
-                settings.ssrMaxRoughness = defaults.ssrMaxRoughness;
-                settings.ssrThickness = defaults.ssrThickness;
-            });
-
-        // Reflection probes
-        {
-            const widgets::SectionState section = widgets::SectionHeader("Reflection Probes", Icon::ReflectionProbe,
-                                                                         &settings.reflectionProbes, "ProbesMenu");
-            changed |= section.toggled;
-
-            if (ResetMenu("ProbesMenu"))
-            {
-                settings.reflectionProbes = defaults.reflectionProbes;
-                changed = true;
-            }
-
-            if (section.open)
-            {
-                ImGui::BeginDisabled(!settings.reflectionProbes);
                 {
-                    const RenderFrameStats& stats = context.renderer.GetFrameStats();
                     PropertyGrid grid("ReflectionProbes");
                     grid.ReadOnly("Captured", "%u (%u waiting)", stats.scene.reflectionProbes,
                                   stats.scene.reflectionProbesPending);
                     grid.ReadOnly("Resolution", "128 px, 16 probes max");
                 }
 
-                if (ImGui::Button((std::string(Icon::Refresh) + "  Recapture Probes").c_str()))
+                if (ImGui::Button(widgets::IconLabel(Icon::Refresh, "Recapture Probes").c_str()))
                     context.renderer.RequestReflectionProbeRecapture();
 
                 widgets::Tooltip("Probes recapture by themselves when they move or the sun, lights or geometry change. "
                                  "Add one with Create > Reflection Probe");
-                ImGui::EndDisabled();
-            }
-        }
+                return false;
+            },
+            reset(&RS::reflectionProbes));
 
-        // Exposure
-        changed |= Category("Exposure", Icon::Exposure, nullptr, "ExposureMenu", true,
+        changed |= Category("Global Illumination", Icon::Globe, &settings.globalIllumination, true,
+            [&] {
+                PropertyGrid grid("GlobalIllumination");
+                const SceneRenderStats& scene = stats.scene;
+
+                if (scene.giProbes > 0)
+                {
+                    grid.ReadOnly("Probes", "%u (%u x %u x %u)", scene.giProbes, scene.giProbeCounts.x,
+                                  scene.giProbeCounts.y, scene.giProbeCounts.z);
+                }
+                else
+                {
+                    grid.ReadOnly("Probes", scene.rayTracingSupported ? "none" : "none (needs ray tracing)");
+                }
+
+                bool edited = grid.Slider("Probe spacing", settings.giProbeSpacing, defaults.giProbeSpacing, 0.5f, 4.0f,
+                                          "%.2f m", false, "Distance between DDGI probes; the grid fits the scene's bounds");
+                edited |= grid.UInt("Rays per probe", settings.giRaysPerProbe, defaults.giRaysPerProbe, 64, 256,
+                                    "More rays: less noise, slower updates");
+                edited |= grid.Slider("Hysteresis", settings.giHysteresis, defaults.giHysteresis, 0.5f, 0.995f, "%.3f",
+                                      false, "Share of the old probe value kept each frame: higher is smoother, slower");
+                edited |= grid.Bool("Probe relocation", settings.giProbeRelocation, defaults.giProbeRelocation,
+                                    "Moves probes out of walls and switches off probes inside geometry or far from it");
+                edited |= grid.Bool("Screen-space GI", settings.screenSpaceGlobalIllumination,
+                                    defaults.screenSpaceGlobalIllumination,
+                                    "Without ray tracing: one bounce from what is on screen, over the sky's light");
+                widgets::Tooltip("Viewport > Show > GI Probes draws the probes; the Global Illumination view mode shows "
+                                 "the diffuse light alone");
+                return edited;
+            },
+            reset(&RS::globalIllumination, &RS::giProbeSpacing, &RS::giRaysPerProbe, &RS::giHysteresis,
+                  &RS::giProbeRelocation, &RS::screenSpaceGlobalIllumination));
+
+        changed |= DrawRayTracing(settings, defaults, stats, reset(&RS::rayTracedShadows, &RS::rayTracedAmbientOcclusion,
+                                                                          &RS::rayTracedReflections, &RS::rtReflectionMaxRoughness,
+                                                                          &RS::rtDenoiser, &RS::pathTracerMaxBounces,
+                                                                          &RS::pathTracerMaxSamples));
+
+        changed |= Category("Exposure", Icon::Exposure, nullptr, true,
             [&] {
                 PropertyGrid grid("Exposure");
-                auto mode = static_cast<uint32_t>(settings.exposureMode);
-                bool edited = grid.Enum("Mode", mode, ExposureModeNames, static_cast<uint32_t>(defaults.exposureMode),
+                bool edited = grid.Enum("Mode", settings.exposureMode, ExposureModeNames, defaults.exposureMode,
                                         "Auto adapts to the average brightness, like an eye");
-                settings.exposureMode = static_cast<ExposureMode>(mode);
                 edited |= grid.Slider("Compensation", settings.exposureCompensation, defaults.exposureCompensation, -8.0f,
                                       8.0f, "%.1f EV", false, "Brighter (+) or darker (-), in stops");
 
@@ -361,36 +358,23 @@ namespace atmos::editor
 
                 return edited;
             },
-            [&] {
-                settings.exposureMode = defaults.exposureMode;
-                settings.exposureCompensation = defaults.exposureCompensation;
-                settings.autoExposureMinEV = defaults.autoExposureMinEV;
-                settings.autoExposureMaxEV = defaults.autoExposureMaxEV;
-                settings.exposureSpeedUp = defaults.exposureSpeedUp;
-                settings.exposureSpeedDown = defaults.exposureSpeedDown;
-            });
+            reset(&RS::exposureMode, &RS::exposureCompensation, &RS::autoExposureMinEV, &RS::autoExposureMaxEV,
+                  &RS::exposureSpeedUp, &RS::exposureSpeedDown));
 
-        // Bloom
-        changed |= Category("Bloom", Icon::Sun, &settings.bloom, "BloomMenu", true,
+        changed |= Category("Bloom", Icon::Sun, &settings.bloom, true,
             [&] {
                 PropertyGrid grid("Bloom");
                 return grid.Slider("Intensity", settings.bloomIntensity, defaults.bloomIntensity, 0.0f, 1.0f, "%.2f", false,
                                    "Share of the blurred image mixed in; every bright pixel glows in proportion");
             },
-            [&] {
-                settings.bloom = defaults.bloom;
-                settings.bloomIntensity = defaults.bloomIntensity;
-            });
+            reset(&RS::bloom, &RS::bloomIntensity));
 
-        // Tonemapping and color grading
-        changed |= Category("Tonemapping & Color", Icon::Image, nullptr, "TonemapMenu", true,
+        changed |= Category("Tonemapping & Color", Icon::Image, nullptr, true,
             [&] {
                 PropertyGrid grid("Tonemapping");
-                auto tonemapper = static_cast<uint32_t>(settings.tonemapper);
-                bool edited = grid.Enum("Tonemapper", tonemapper, TonemapperNames, static_cast<uint32_t>(defaults.tonemapper),
+                bool edited = grid.Enum("Tonemapper", settings.tonemapper, TonemapperNames, defaults.tonemapper,
                                         "AgX: soft, hue-stable highlights (Blender). Punchy adds contrast and "
                                         "saturation. ACES: classic filmic contrast");
-                settings.tonemapper = static_cast<Tonemapper>(tonemapper);
                 edited |= grid.Slider("White balance", settings.whiteBalanceKelvin, defaults.whiteBalanceKelvin, 2000.0f,
                                       12000.0f, "%.0f K", false, "Light of this temperature renders as white");
                 edited |= grid.Slider("Tint", settings.whiteBalanceTint, defaults.whiteBalanceTint, -1.0f, 1.0f, "%.2f",
@@ -400,16 +384,9 @@ namespace atmos::editor
                                       "Around middle grey, in log space");
                 return edited;
             },
-            [&] {
-                settings.tonemapper = defaults.tonemapper;
-                settings.whiteBalanceKelvin = defaults.whiteBalanceKelvin;
-                settings.whiteBalanceTint = defaults.whiteBalanceTint;
-                settings.saturation = defaults.saturation;
-                settings.contrast = defaults.contrast;
-            });
+            reset(&RS::tonemapper, &RS::whiteBalanceKelvin, &RS::whiteBalanceTint, &RS::saturation, &RS::contrast));
 
-        // Material quality
-        changed |= Category("Material Quality", Icon::Model, nullptr, "MaterialQualityMenu", false,
+        changed |= Category("Material Quality", Icon::Model, nullptr, false,
             [&] {
                 PropertyGrid grid("MaterialQuality");
                 bool edited = grid.Bool("Specular anti-aliasing", settings.specularAntiAliasing,
@@ -419,15 +396,10 @@ namespace atmos::editor
                                     "Restores the energy single-scatter GGX loses on rough metals");
                 return edited;
             },
-            [&] {
-                settings.specularAntiAliasing = defaults.specularAntiAliasing;
-                settings.multiScatterSpecular = defaults.multiScatterSpecular;
-            });
+            reset(&RS::specularAntiAliasing, &RS::multiScatterSpecular));
 
-        // Light statistics
         if (widgets::SectionHeader("Lights", Icon::PointLight, nullptr, nullptr, false).open)
         {
-            const RenderFrameStats& stats = context.renderer.GetFrameStats();
             PropertyGrid grid("Lights");
             grid.ReadOnly("Lights", "%u", stats.scene.lights);
             grid.ReadOnly("With shadows", "%u", stats.scene.shadowedLights);

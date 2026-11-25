@@ -146,7 +146,7 @@ namespace atmos::editor
             if (!ImGui::BeginMenu("Window"))
                 return;
 
-            // Like Unity's Window menu: picking a panel shows and focuses it; tabs close it.
+            // Picking a panel shows and focuses it; its tab closes it.
             for (Panel* panel : panels)
             {
                 if (ImGui::MenuItem(WithIcon(panel->GetIcon(), panel->GetTitle().c_str()).c_str(), nullptr, panel->IsOpen()))

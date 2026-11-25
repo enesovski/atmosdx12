@@ -11,9 +11,8 @@
 
 namespace atmos::editor
 {
-    // Snapshot undo: every committed edit stores a copy of the whole scene. Scenes are small value
-    // types, so this is trivially correct for every kind of edit (property, create, delete,
-    // reparent) and needs no per-operation undo code.
+    // Snapshot undo: each committed edit stores a copy of the whole (small) scene, so every kind of
+    // edit is undoable without per-operation code.
     class UndoStack
     {
     public:

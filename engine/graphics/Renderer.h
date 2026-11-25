@@ -51,10 +51,9 @@ namespace atmos
 
         void Resize(uint32_t width, uint32_t height);
 
-        // `target` (optional) receives the scene instead of the back buffer, at the target's size (an editor
-        // viewport); it ends up readable by pixel shaders. The scene renders internally at
-        // `scene.settings.screenPercentage` of the output size; TAA (or the tonemapper) upsamples. `overlay` (optional) is drawn last into the back
-        // buffer: on top of the scene, or over the whole window when the scene went into `target`.
+        // `target` (optional) receives the scene instead of the back buffer and ends up shader-readable.
+        // The scene renders at the screen percentage and is upsampled to the output. `overlay` is
+        // drawn last into the back buffer.
         void Render(const RenderScene& scene, const RenderView& view, IOverlayRenderer* overlay = nullptr,
                     Texture* target = nullptr);
 
@@ -71,9 +70,8 @@ namespace atmos
         bool ReloadShaders();
         const std::filesystem::path& GetShaderDirectory() const { return shaderCompiler_.GetShaderDirectory(); }
 
-        // Captures of the next frame's tonemapped image, before editor overlays:
-        //  - a PNG file (written after that frame, which waits for the GPU)
-        //  - a GPU copy into `destination`, which must match the output's size and format
+        // Capture the next frame's tonemapped image (no overlays) to a PNG, or copy it on the GPU into
+        // `destination` (same size and format as the output).
         void RequestScreenshot(std::filesystem::path path) { pendingScreenshot_ = std::move(path); }
         void RequestCopy(Texture& destination) { pendingCopy_ = &destination; }
 

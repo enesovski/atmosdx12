@@ -52,10 +52,8 @@ namespace atmos
             return "";
         }
 
-        // Color textures (base color, emissive) use BC7, compressed with DirectCompute: it keeps smooth
-        // gradients and alpha far better than BC1/BC3 but is too slow on the CPU. This is the cooker's
-        // own D3D11 device, not the renderer's; its immediate context is single-threaded, so the
-        // workers take turns.
+        // BC7 for color textures, compressed with DirectCompute (too slow on the CPU). The cooker's own
+        // D3D11 device; its immediate context is single-threaded, so workers take turns.
         class GpuCompressor
         {
         public:
@@ -89,7 +87,7 @@ namespace atmos
             std::mutex mutex_;
         };
 
-        // BC1/BC3/BC5 compress in milliseconds on the CPU (Unreal's default formats too).
+        // BC1/BC3/BC5 compress in milliseconds on the CPU.
         DXGI_FORMAT GetCompressedFormat(TextureKind kind, bool hasAlpha)
         {
             switch (kind)

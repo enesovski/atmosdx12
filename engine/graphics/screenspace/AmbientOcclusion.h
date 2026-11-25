@@ -13,12 +13,8 @@ namespace atmos
     class ShaderCompiler;
     struct RenderSettings;
 
-    // Ground-truth ambient occlusion (Jimenez et al. 2016; integration and bent normals as in Intel's
-    // XeGTAO) at half resolution (shaders/Passes/GTAO.hlsl):
-    //   GTAO           2 slices x 2 sides x 6 steps per pixel, rotated by a 4x4 pattern and per frame
-    //   GTAO Denoise   4x4 depth-aware blur that removes the pattern
-    //   GTAO Temporal  reprojected history clamped to the neighbourhood (owned here, ping-ponged)
-    // The result (RGBA16F: world-space bent normal, visibility) is upsampled by deferred lighting.
+    // Half-resolution GTAO (see shaders/Passes/GTAO.hlsl): trace, 4x4 denoise, temporal. Outputs
+    // RGBA16F bent normal + visibility, which deferred lighting upsamples. Owns the history.
     class AmbientOcclusion
     {
     public:

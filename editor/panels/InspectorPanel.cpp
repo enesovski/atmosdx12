@@ -17,6 +17,8 @@
 #include <cmath>
 #include <format>
 #include <numbers>
+#include <optional>
+#include <string>
 
 using namespace DirectX;
 
@@ -52,15 +54,25 @@ namespace atmos::editor
             return { toLinear(r), toLinear(g), toLinear(b) };
         }
 
-        const IconGlyph& GetEntityIcon(const Entity& entity)
+        // A component's collapsible header with a "Remove Component" menu. True while open and present.
+        template <typename T>
+        bool ComponentHeader(EditorContext& context, std::optional<T>& component, const char* label, const IconGlyph& icon)
         {
-            if (entity.light)
-                return entity.light->type == LightType::Spot ? Icon::SpotLight : Icon::PointLight;
+            const std::string menuId = std::string(label) + "##Menu";
+            const bool open = widgets::SectionHeader(label, icon, nullptr, menuId.c_str()).open;
 
-            if (entity.reflectionProbe && !entity.model)
-                return Icon::ReflectionProbe;
+            if (ImGui::BeginPopup(menuId.c_str()))
+            {
+                if (ImGui::MenuItem("Remove Component"))
+                {
+                    component.reset();
+                    context.document.MarkEdited(std::string("Remove ") + label);
+                }
 
-            return entity.model ? Icon::Model : Icon::Entity;
+                ImGui::EndPopup();
+            }
+
+            return open && component.has_value();
         }
 
         // Compass for the sun: the rim is the horizon, the center is straight up. Drag to move the sun.
@@ -222,21 +234,7 @@ namespace atmos::editor
 
     void InspectorPanel::DrawLight(EditorContext& context, Entity& entity)
     {
-        const IconGlyph& icon = entity.light->type == LightType::Spot ? Icon::SpotLight : Icon::PointLight;
-        const bool open = widgets::SectionHeader("Light", icon, nullptr, "LightMenu").open;
-
-        if (ImGui::BeginPopup("LightMenu"))
-        {
-            if (ImGui::MenuItem("Remove Component"))
-            {
-                entity.light.reset();
-                context.document.MarkEdited("Remove Light");
-            }
-
-            ImGui::EndPopup();
-        }
-
-        if (!open || !entity.light)
+        if (!ComponentHeader(context, entity.light, "Light", GetEntityIcon(entity)))
             return;
 
         LightComponent& light = *entity.light;
@@ -245,13 +243,7 @@ namespace atmos::editor
         bool changed = false;
 
         constexpr const char* typeNames[] = { "Point", "Spot" };
-        auto type = static_cast<uint32_t>(light.type);
-
-        if (grid.Enum("Type", type, typeNames, 0))
-        {
-            light.type = static_cast<LightType>(type);
-            changed = true;
-        }
+        changed |= grid.Enum("Type", light.type, typeNames, LightType::Point);
 
         changed |= grid.Color("Color", light.color, defaults.color);
 
@@ -277,6 +269,8 @@ namespace atmos::editor
 
         changed |= grid.Bool("Cast shadows", light.castsShadows, defaults.castsShadows,
                              "Uses shadow-atlas tiles: 1 for a spot light, 6 for a point light");
+        changed |= grid.Float("Source radius", light.sourceRadius, defaults.sourceRadius, 0.0f, 1.0f, "%.3f m", 0.002f,
+                              "Size of the bulb: larger lights cast softer ray-traced shadows");
 
         if (changed)
             context.document.MarkEdited("Edit Light");
@@ -284,20 +278,7 @@ namespace atmos::editor
 
     void InspectorPanel::DrawModel(EditorContext& context, Entity& entity)
     {
-        const bool open = widgets::SectionHeader("Model", Icon::Model, nullptr, "ModelMenu").open;
-
-        if (ImGui::BeginPopup("ModelMenu"))
-        {
-            if (ImGui::MenuItem("Remove Component"))
-            {
-                entity.model.reset();
-                context.document.MarkEdited("Remove Model");
-            }
-
-            ImGui::EndPopup();
-        }
-
-        if (!open || !entity.model)
+        if (!ComponentHeader(context, entity.model, "Model", Icon::Model))
             return;
 
         ModelComponent& model = *entity.model;
@@ -334,7 +315,7 @@ namespace atmos::editor
             grid.ReadOnly("Instances", "%zu", loaded->instances.size());
         }
 
-        if (ImGui::Button((std::string(Icon::OpenFile) + "  Change Model...").c_str()))
+        if (ImGui::Button(widgets::IconLabel(Icon::OpenFile, "Change Model...").c_str()))
         {
             if (const auto path = ShowOpenDialog(GetActiveWindow(), FileKind::Model, model.path.parent_path()))
             {
@@ -388,20 +369,7 @@ namespace atmos::editor
 
     void InspectorPanel::DrawReflectionProbe(EditorContext& context, Entity& entity)
     {
-        const bool open = widgets::SectionHeader("Reflection Probe", Icon::ReflectionProbe, nullptr, "ReflectionProbeMenu").open;
-
-        if (ImGui::BeginPopup("ReflectionProbeMenu"))
-        {
-            if (ImGui::MenuItem("Remove Component"))
-            {
-                entity.reflectionProbe.reset();
-                context.document.MarkEdited("Remove Reflection Probe");
-            }
-
-            ImGui::EndPopup();
-        }
-
-        if (!open || !entity.reflectionProbe)
+        if (!ComponentHeader(context, entity.reflectionProbe, "Reflection Probe", Icon::ReflectionProbe))
             return;
 
         ReflectionProbeComponent& probe = *entity.reflectionProbe;
@@ -424,7 +392,7 @@ namespace atmos::editor
         probe.extents = { std::max(probe.extents.x, 0.05f), std::max(probe.extents.y, 0.05f),
                           std::max(probe.extents.z, 0.05f) };
 
-        if (ImGui::Button((std::string(Icon::Refresh) + "  Recapture").c_str()))
+        if (ImGui::Button(widgets::IconLabel(Icon::Refresh, "Recapture").c_str()))
             context.renderer.RequestReflectionProbeRecapture();
 
         widgets::Tooltip("Probes recapture automatically when they move or the sun, lights or geometry change");
@@ -442,32 +410,32 @@ namespace atmos::editor
         const float width = std::min(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize() * 14.0f);
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (ImGui::GetContentRegionAvail().x - width) * 0.5f);
 
-        if (ImGui::Button((std::string(Icon::Add) + "  Add Component").c_str(), ImVec2(width, 0)))
+        if (ImGui::Button(widgets::IconLabel(Icon::Add, "Add Component").c_str(), ImVec2(width, 0)))
             ImGui::OpenPopup("AddComponent");
 
         if (!ImGui::BeginPopup("AddComponent"))
             return;
 
-        if (ImGui::MenuItem((std::string(Icon::PointLight) + "  Point Light").c_str(), nullptr, false, !entity.light))
+        if (ImGui::MenuItem(widgets::IconLabel(Icon::PointLight, "Point Light").c_str(), nullptr, false, !entity.light))
         {
-            entity.light = LightComponent{ .intensity = 10.0f, .range = 8.0f };
+            entity.light = MakeDefaultLight(LightType::Point);
             context.document.MarkEdited("Add Light");
         }
 
-        if (ImGui::MenuItem((std::string(Icon::SpotLight) + "  Spot Light").c_str(), nullptr, false, !entity.light))
+        if (ImGui::MenuItem(widgets::IconLabel(Icon::SpotLight, "Spot Light").c_str(), nullptr, false, !entity.light))
         {
-            entity.light = LightComponent{ .type = LightType::Spot, .intensity = 40.0f, .range = 12.0f };
+            entity.light = MakeDefaultLight(LightType::Spot);
             context.document.MarkEdited("Add Light");
         }
 
-        if (ImGui::MenuItem((std::string(Icon::ReflectionProbe) + "  Reflection Probe").c_str(), nullptr, false,
+        if (ImGui::MenuItem(widgets::IconLabel(Icon::ReflectionProbe, "Reflection Probe").c_str(), nullptr, false,
                             !entity.reflectionProbe))
         {
             entity.reflectionProbe = ReflectionProbeComponent{};
             context.document.MarkEdited("Add Reflection Probe");
         }
 
-        if (ImGui::MenuItem((std::string(Icon::Model) + "  Model...").c_str(), nullptr, false, !entity.model))
+        if (ImGui::MenuItem(widgets::IconLabel(Icon::Model, "Model...").c_str(), nullptr, false, !entity.model))
         {
             if (const auto path = ShowOpenDialog(GetActiveWindow(), FileKind::Model, context.paths.assets))
             {
@@ -506,6 +474,10 @@ namespace atmos::editor
                                    90.0f, "%.1f deg", false, "Height above the horizon");
             changed |= grid.Float("Intensity", environment.sunIntensity, defaults.sunIntensity, 0.0f, 200.0f, "%.2f lx",
                                   0.02f, "Illuminance at noon; lights use the same scale");
+            changed |= grid.Slider("Angular size", environment.sunAngularDiameterDegrees, defaults.sunAngularDiameterDegrees,
+                                   0.0f, 10.0f, "%.2f deg", false,
+                                   "The sun's disk as seen from the ground (0.53 deg is the real sun); larger gives "
+                                   "softer ray-traced shadows");
         }
 
         widgets::TextDim("Exposure, bloom and grading are in Render Settings.");

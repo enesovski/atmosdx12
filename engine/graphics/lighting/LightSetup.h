@@ -4,6 +4,7 @@
 #include "graphics/ShaderInterop.h"
 #include "graphics/lighting/LightingTypes.h"
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -23,11 +24,8 @@ namespace atmos
         uint32_t tileY;
     };
 
-    // Per-frame light and shadow setup (Unreal's ShadowSetup + light gathering):
-    //  - converts scene lights to GPU lights
-    //  - fits stable sun cascades to the camera frustum
-    //  - assigns shadow-atlas tiles to the shadow-casting local lights nearest the camera
-    // Views: 0 = camera, then cascades, then atlas tiles (6 per point light, 1 per spot light).
+    // Per-frame lights and shadows: GPU lights, stable sun cascades, and atlas tiles for the nearest
+    // shadowed local lights. Views: camera, cascades, then tiles (6 per point, 1 per spot light).
     class LightSetup
     {
     public:
@@ -52,6 +50,11 @@ namespace atmos
 
         // Appends a camera view after the shadow views (the unjittered camera, probe-capture faces); returns its index.
         uint32_t AddCameraView(const DirectX::XMFLOAT4X4& viewProjection, const DirectX::XMFLOAT3& position);
+
+        // Gives the shadow casters nearest `eye` the local-light channels of the ray-traced shadow mask
+        // (1..RayTracedShadowLights) and returns their light indices (NoShadowView where unused).
+        std::array<uint32_t, RayTracedShadowLights> AssignRayTracedShadows(const RenderScene& scene,
+                                                                          const DirectX::XMFLOAT3& eye);
 
         // Sun, cascade and grid parameters. Bindless indices are filled in by the caller.
         LightingConstants BuildConstants(const RenderScene& scene, uint32_t width, uint32_t height) const;

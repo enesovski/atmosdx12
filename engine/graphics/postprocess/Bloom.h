@@ -16,9 +16,7 @@ namespace atmos
         uint32_t levels = 0;  // how many levels were summed into it
     };
 
-    // Physically based bloom (shaders/Passes/Bloom.hlsl): a downsample chain of up to MaxLevels
-    // half-size textures, then tent upsamples that add each level back. The tonemapper mixes the
-    // average of the levels in.
+    // Bloom: a chain of up to MaxLevels downsamples, then tent upsamples that add each level back.
     class Bloom
     {
     public:

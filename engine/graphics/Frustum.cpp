@@ -6,9 +6,8 @@ namespace atmos
 {
     Frustum Frustum::FromViewProjection(FXMMATRIX viewProjection)
     {
-        // Gribb-Hartmann: with row vectors, clip = p * M, so clip.x is dot(p, column 0) and so on.
-        // The transposed matrix has those columns as rows. A point is inside where -w <= x <= w,
-        // -w <= y <= w and z <= w (reverse-Z near plane).
+        // Gribb-Hartmann on the transposed matrix (row vectors): inside where -w <= x, y <= w and
+        // z <= w (reverse-Z near plane).
         const XMMATRIX columns = XMMatrixTranspose(viewProjection);
 
         const XMVECTOR planes[5] = {

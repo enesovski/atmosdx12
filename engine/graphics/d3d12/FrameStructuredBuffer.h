@@ -57,6 +57,7 @@ namespace atmos
         }
 
         uint32_t GetSrvIndex(uint32_t frameIndex) const { return buffers_[frameIndex].GetSrvIndex(); }
+        D3D12_GPU_VIRTUAL_ADDRESS GetGpuAddress(uint32_t frameIndex) const { return buffers_[frameIndex].GetGpuAddress(); }
         uint32_t GetCapacity() const { return capacity_; }
 
     private:

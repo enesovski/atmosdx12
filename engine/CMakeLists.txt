@@ -122,6 +122,22 @@ add_library(AtmosEngine STATIC
     graphics/screenspace/DepthPyramid.cpp
     graphics/screenspace/ScreenSpaceReflections.h
     graphics/screenspace/ScreenSpaceReflections.cpp
+    graphics/gi/DdgiVolume.h
+    graphics/gi/DdgiVolume.cpp
+    graphics/raytracing/RayTracingScene.h
+    graphics/raytracing/RayTracingScene.cpp
+    graphics/raytracing/RayTracingInputs.h
+    graphics/raytracing/RayTracingInputs.cpp
+    graphics/raytracing/RayTracingDenoiser.h
+    graphics/raytracing/RayTracingDenoiser.cpp
+    graphics/raytracing/RayTracedShadows.h
+    graphics/raytracing/RayTracedShadows.cpp
+    graphics/raytracing/RayTracedAmbientOcclusion.h
+    graphics/raytracing/RayTracedAmbientOcclusion.cpp
+    graphics/raytracing/RayTracedReflections.h
+    graphics/raytracing/RayTracedReflections.cpp
+    graphics/raytracing/PathTracer.h
+    graphics/raytracing/PathTracer.cpp
 
     graphics/Frustum.h
     graphics/Frustum.cpp

@@ -6,8 +6,8 @@
 
 namespace atmos::editor
 {
-    // Details of the selection (Unity Inspector / Unreal Details): a header, then one section per
-    // component on a property grid. Selecting "Sky & Sun" shows the environment instead.
+    // Details of the selection: a header, then one section per component. "Sky & Sun" shows the
+    // environment instead.
     class InspectorPanel final : public Panel
     {
     public:

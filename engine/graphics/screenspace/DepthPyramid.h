@@ -17,10 +17,8 @@ namespace atmos
         uint32_t height = 0;
     };
 
-    // Hierarchical depth (Hi-Z): mip 0 is the depth buffer, every further mip halves it exactly and
-    // keeps the closest and farthest depth of its 2x2 cell (shaders/Passes/DepthPyramid.hlsl).
-    // SSR traces against the closest depth; GPU occlusion culling (Phase 10) will use the farthest.
-    // The padding beyond the render size is depth 0 (sky), which occludes nothing.
+    // Hi-Z: each mip keeps the closest and farthest depth of its 2x2 cell. SSR traces the closest;
+    // occlusion culling will use the farthest. Padding is depth 0 (sky).
     class DepthPyramid
     {
     public:

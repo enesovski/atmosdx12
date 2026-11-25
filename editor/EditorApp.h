@@ -15,6 +15,7 @@
 #include "panels/RenderSettingsPanel.h"
 #include "panels/ViewportPanel.h"
 #include "tools/CameraController.h"
+#include "tools/CameraPath.h"
 
 #include "core/FrameTimer.h"
 #include "graphics/RenderScene.h"
@@ -51,11 +52,13 @@ namespace atmos::editor
         std::filesystem::path screenshotPath;  // save one settled frame (fullscreen viewport) there, then exit
         std::string viewMode;                  // a view-mode name, e.g. "Reflections" (case and spaces ignored)
         std::optional<SceneCamera> camera;     // overrides the scene's start camera
+        std::filesystem::path cameraPath;      // play this camera path once things settle, then exit
+        uint32_t captureEvery = 0;             // with a camera path: save every Nth frame (0: none)
+        std::optional<uint32_t> pathTracerSamples;  // overrides the scene's path-tracer sample budget
     };
 
-    // The editor application: window, renderer, assets, the open scene and the editor shell
-    // (menu, toolbar, dock space, panels, status bar). One Tick per frame:
-    //   input -> camera -> assets -> UI (panels edit the scene) -> commit undo -> render scene -> present
+    // The editor: window, renderer, assets, open scene and shell. Each Tick runs
+    // input -> camera -> assets -> UI -> commit undo -> render -> present.
     class EditorApp
     {
     public:
@@ -100,7 +103,9 @@ namespace atmos::editor
         void Autosave(float deltaSeconds);
         void WatchShaders(float deltaSeconds);
         void TakeScreenshot();
-        void UpdateScreenshotAutomation();
+        void UpdateAutomation();
+        void UpdateCameraPath();
+        bool IsAutomated() const { return !automationScreenshot_.empty() || cameraPath_.has_value(); }
 
         std::filesystem::path FindStartupScene(const EditorOptions& options) const;
 
@@ -145,6 +150,14 @@ namespace atmos::editor
         bool windowShown_ = false;
         std::filesystem::path automationScreenshot_;  // --screenshot
         std::optional<DebugView> automationViewMode_;  // --view
+        std::optional<CameraPath> cameraPath_;         // --camera-path
+        std::filesystem::path captureDirectory_;       // --capture-frames output
+        uint32_t captureEvery_ = 0;
+        uint32_t pathFrame_ = 0;
+        uint32_t timedFrames_ = 0;
+        std::vector<std::pair<std::wstring, double>> passTimeSums_;  // GPU ms per pass over the path
+        double frameTimeSum_ = 0.0;
         uint32_t settledFrames_ = 0;
+        uint32_t quitCountdown_ = 0;
     };
 }

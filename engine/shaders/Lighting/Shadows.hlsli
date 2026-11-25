@@ -4,9 +4,8 @@
 #include "Lighting/LightingCommon.hlsli"
 #include "Scene/ViewData.hlsli"
 
-// Shadow maps use reverse-Z like the camera: a receiver is lit when its depth >= the stored
-// occluder depth (ShadowCompare, hardware 2x2 PCF). Filtering is a 3x3 tent of PCF taps, or a
-// single tap for ShadowFilterHard.
+// Reverse-Z shadow maps: lit where depth >= the occluder's. 3x3 tent of hardware PCF taps, or one
+// tap for ShadowFilterHard.
 
 float FilterShadow3x3(Texture2DArray<float> map, float2 uv, float slice, float depth, float2 texelSize)
 {

@@ -16,6 +16,7 @@ namespace atmos
         None = 0,
         ShaderResource = 1 << 0,
         UnorderedAccess = 1 << 1,
+        AccelerationStructure = 1 << 2,  // stays in RAYTRACING_ACCELERATION_STRUCTURE; SRV is the AS view
     };
 
     constexpr BufferUsage operator|(BufferUsage a, BufferUsage b)
@@ -32,6 +33,7 @@ namespace atmos
     {
         GpuOnly,  // Default heap; filled through UploadContext.
         Upload,   // CPU-writable, persistently mapped; for data rewritten every frame.
+        Readback, // GPU-to-CPU copies; stays in COPY_DEST, persistently mapped.
     };
 
     struct BufferDesc
@@ -67,7 +69,7 @@ namespace atmos
         uint32_t GetSrvIndex() const;
         uint32_t GetUavIndex() const;
 
-        // Upload memory only.
+        // Upload and readback memory only.
         std::byte* GetMappedData() const;
 
     private:

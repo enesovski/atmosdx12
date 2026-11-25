@@ -2,6 +2,7 @@
 
 #include "EditorSelection.h"
 #include "UndoStack.h"
+#include "style/Icons.h"
 
 #include "scene/Scene.h"
 
@@ -18,9 +19,14 @@ namespace atmos
 
 namespace atmos::editor
 {
-    // The open scene and everything that edits it: file, selection, undo history.
-    // Panels change the scene directly for live feedback, then call MarkEdited; the edit becomes one
-    // undo step at the end of the frame once no widget or gizmo is still being dragged.
+    // A new light's component: what Create and Add Component both use.
+    LightComponent MakeDefaultLight(LightType type);
+
+    // The icon that represents the entity in the hierarchy and inspector.
+    const IconGlyph& GetEntityIcon(const Entity& entity);
+
+    // The open scene with its file, selection and undo history. Panels edit the scene directly, then
+    // call MarkEdited; the edit becomes one undo step once no widget or gizmo is active.
     class SceneDocument
     {
     public:

@@ -1,6 +1,6 @@
 #include "Common.hlsli"
 
-// Histogram auto exposure (Unreal's eye adaptation):
+// Histogram auto exposure:
 //   CSClear      zero the 256-bin histogram
 //   CSHistogram  bin every pixel's log2 luminance
 //   CSAdapt      average the bins between the percentiles (the brighter half), adapt toward it and

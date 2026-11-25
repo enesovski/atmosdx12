@@ -4,6 +4,7 @@
 #include "Lighting/AmbientOcclusion.hlsli"
 #include "Lighting/BRDF.hlsli"
 #include "Lighting/ContactShadows.hlsli"
+#include "Lighting/DDGI.hlsli"
 #include "Lighting/ImageBasedLighting.hlsli"
 #include "Lighting/LightClusters.hlsli"
 #include "Lighting/ReflectionProbes.hlsli"
@@ -46,7 +47,19 @@ float GetSpotAttenuation(LightData light, float3 lightDirection)
     return attenuation * attenuation;
 }
 
-float3 EvaluateLocalLight(Surface surface, LightData light, ContactShadowInputs contact)
+// The deferred pass's ray-traced shadow mask: sun in x, three local lights in y, z, w.
+bool HasShadowMask()
+{
+    return Lighting.rtShadowMaskIndex != NoResource && !IsProbeCapture();
+}
+
+float LoadShadowMask(float2 pixel, uint channel)
+{
+    Texture2D<float4> mask = ResourceDescriptorHeap[Lighting.rtShadowMaskIndex];
+    return mask[uint2(pixel)][channel];
+}
+
+float3 EvaluateLocalLight(Surface surface, LightData light, ContactShadowInputs contact, float2 pixel)
 {
     float3 toLight = light.position - surface.position;
     float distanceSquared = dot(toLight, toLight);
@@ -64,37 +77,55 @@ float3 EvaluateLocalLight(Surface surface, LightData light, ContactShadowInputs 
     if (attenuation <= 0.0 || dot(surface.normal, lightDirection) <= 0.0)
         return 0.0;
 
-    float shadow = SampleLocalShadow(light, surface.position, surface.normal);
+    float shadow;
 
-    // Contact shadows only refine lights that already cast shadow-map shadows.
-    if (contact.enabled && shadow > 0.0 && light.shadowViewIndex != NoShadow)
-        shadow = min(shadow, TraceContactShadow(contact, surface.position, lightDirection, distance));
+    if (HasShadowMask() && light.rtShadowChannel != NoShadow)
+    {
+        shadow = LoadShadowMask(pixel, light.rtShadowChannel);  // ray tracing already resolves contact
+    }
+    else
+    {
+        shadow = SampleLocalShadow(light, surface.position, surface.normal);
+
+        // Contact shadows only refine lights that already cast shadow-map shadows.
+        if (contact.enabled && shadow > 0.0 && light.shadowViewIndex != NoShadow)
+            shadow = min(shadow, TraceContactShadow(contact, surface.position, lightDirection, distance));
+    }
 
     return EvaluateBRDF(surface, lightDirection) * light.color * attenuation * shadow;
 }
 
-float3 EvaluateSun(Surface surface, float viewDepth, ContactShadowInputs contact)
+float3 EvaluateSun(Surface surface, float viewDepth, ContactShadowInputs contact, float2 pixel)
 {
     if (Lighting.sunIntensity <= 0.0 || dot(surface.normal, Lighting.sunDirection) <= 0.0)
         return 0.0;
 
-    float shadow = SampleSunShadow(surface.position, surface.normal, viewDepth);
+    float shadow;
 
-    if (contact.enabled && shadow > 0.0)
-        shadow = min(shadow, TraceContactShadow(contact, surface.position, Lighting.sunDirection, contact.length));
+    if (HasShadowMask())
+    {
+        shadow = LoadShadowMask(pixel, 0);
+    }
+    else
+    {
+        shadow = SampleSunShadow(surface.position, surface.normal, viewDepth);
+
+        if (contact.enabled && shadow > 0.0)
+            shadow = min(shadow, TraceContactShadow(contact, surface.position, Lighting.sunDirection, contact.length));
+    }
 
     return EvaluateBRDF(surface, Lighting.sunDirection) * Lighting.sunColor * Lighting.sunIntensity * shadow;
 }
 
 float3 EvaluateDirectLighting(Surface surface, float2 pixel, float viewDepth, ContactShadowInputs contact)
 {
-    float3 color = EvaluateSun(surface, viewDepth, contact);
+    float3 color = EvaluateSun(surface, viewDepth, contact, pixel);
 
     // Probe faces are not the camera the light grid was built for: test every light instead.
     if (IsProbeCapture())
     {
         for (uint i = 0; i < Lighting.lightCount; ++i)
-            color += EvaluateLocalLight(surface, LoadLight(i), contact);
+            color += EvaluateLocalLight(surface, LoadLight(i), contact, pixel);
 
         return color;
     }
@@ -103,7 +134,7 @@ float3 EvaluateDirectLighting(Surface surface, float2 pixel, float viewDepth, Co
     uint lightCount = GetClusterLightCount(clusterIndex);
 
     for (uint i = 0; i < lightCount; ++i)
-        color += EvaluateLocalLight(surface, LoadLight(GetClusterLightIndex(clusterIndex, i)), contact);
+        color += EvaluateLocalLight(surface, LoadLight(GetClusterLightIndex(clusterIndex, i)), contact, pixel);
 
     return color;
 }
@@ -116,6 +147,8 @@ struct IndirectInputs
     float3 bentNormal;         // world space, average unoccluded direction
     float3 ssrRadiance;
     float ssrConfidence;       // share of SSR rays that hit something on screen
+    float3 ssgiRadiance;       // SSGI: average diffuse radiance of the rays that hit
+    float ssgiConfidence;      // share of SSGI rays that hit something on screen
 };
 
 IndirectInputs MakeIndirectInputs(Surface surface)
@@ -126,6 +159,8 @@ IndirectInputs MakeIndirectInputs(Surface surface)
     inputs.bentNormal = surface.normal;
     inputs.ssrRadiance = 0.0;
     inputs.ssrConfidence = 0.0;
+    inputs.ssgiRadiance = 0.0;
+    inputs.ssgiConfidence = 0.0;
     return inputs;
 }
 
@@ -134,6 +169,7 @@ struct IndirectLighting
     float3 diffuse;
     float3 specular;
     float3 reflectedRadiance;  // specular radiance before the BRDF scale (Reflections view)
+    float3 irradiance;         // diffuse irradiance / PI before albedo and AO (Global Illumination view)
     float occlusion;           // min(material AO, GTAO)
 };
 
@@ -145,14 +181,19 @@ IndirectLighting EvaluateIndirectLighting(Surface surface, IndirectInputs inputs
     float NoV = saturate(dot(surface.normal, surface.view));
     float3 kS = F_SchlickRoughness(surface.f0, NoV, surface.roughness);
 
-    // Diffuse: sky irradiance along the bent normal, with multi-bounce occlusion.
-    result.diffuse = 0.0;
+    // Diffuse: the DDGI probes (sky and bounced light, occluded by the scene), else the sky's
+    // irradiance; along the bent normal, with multi-bounce AO for the small scale.
+    result.irradiance = 0.0;
 
-    if (Lighting.imageBasedLightingEnabled)
-    {
-        float3 irradiance = EvaluateIrradiance(inputs.bentNormal) * Lighting.ambientIntensity;
-        result.diffuse = surface.diffuseColor * irradiance * (1.0 - kS) * MultiBounceAO(result.occlusion, surface.diffuseColor);
-    }
+    if (IsDdgiEnabled())
+        result.irradiance = SampleDdgiIrradiance(surface.position, inputs.bentNormal, surface.view);
+    else if (Lighting.imageBasedLightingEnabled)
+        result.irradiance = EvaluateIrradiance(inputs.bentNormal) * Lighting.ambientIntensity;
+
+    // SSGI replaces the sky where its rays found something on screen.
+    result.irradiance = lerp(result.irradiance, inputs.ssgiRadiance, inputs.ssgiConfidence);
+
+    result.diffuse = surface.diffuseColor * result.irradiance * (1.0 - kS) * MultiBounceAO(result.occlusion, surface.diffuseColor);
 
     // Specular: SSR over probes over sky. SSR traced its own visibility; the environment is occluded
     // by the visibility cone when screen-space AO provides one, else by the AO value itself.

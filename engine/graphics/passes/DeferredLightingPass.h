@@ -10,13 +10,13 @@ namespace atmos
     // Screen-space inputs of deferred lighting; invalid handles mean the effect is off.
     struct ScreenSpaceLighting
     {
-        RGTexture ambientOcclusion;  // half-resolution GTAO (bent normal, visibility)
-        RGTexture reflections;       // SSR (radiance, confidence)
+        RGTexture ambientOcclusion;  // GTAO (half resolution) or RT AO (full): bent normal, visibility
+        RGTexture reflections;       // SSR or RT reflections (radiance, confidence)
+        RGTexture shadowMask;        // RT shadows: sun, three local lights
+        RGTexture globalIllumination;  // SSGI (radiance, confidence), the fallback without DDGI
     };
 
-    // Lights every GBuffer pixel in compute (sun + cascaded shadows and contact shadows, clustered
-    // local lights with atlas shadows, sky irradiance with GTAO, SSR over probes over sky) and adds
-    // the result into scene color.
+    // Lights every GBuffer pixel in compute and adds the result into scene color.
     class DeferredLightingPass
     {
     public:

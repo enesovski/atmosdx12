@@ -71,9 +71,8 @@ namespace atmos
         const RenderGraph& graph_;
     };
 
-    // Declares how a pass uses resources. Only valid inside the setup callback.
-    // `subresource` is a depth slice (WriteDepth) or a mip (ReadWriteTexture); writing a single
-    // subresource never counts as overwriting the whole resource.
+    // Declares a pass's resource accesses; setup callback only. `subresource` is a depth slice or
+    // mip, and writing one never counts as overwriting the whole resource.
     class RGBuilder
     {
     public:
@@ -86,6 +85,10 @@ namespace atmos
         RGTexture ReadWriteTexture(RGTexture texture, uint32_t mip = All);
         RGBuffer ReadBuffer(RGBuffer buffer);
         RGBuffer ReadWriteBuffer(RGBuffer buffer);
+
+        // Acceleration structures keep their state; the graph only orders passes and adds UAV barriers.
+        RGBuffer BuildAccelerationStructure(RGBuffer buffer);
+        RGBuffer ReadAccelerationStructure(RGBuffer buffer);
         RGTexture CopySource(RGTexture texture);
         RGTexture CopyDestination(RGTexture texture);  // the whole texture is overwritten
         void SetSideEffects();
@@ -98,9 +101,8 @@ namespace atmos
         size_t passIndex_;
     };
 
-    // Per-frame graph (Frostbite FrameGraph / Unity RenderGraph style): passes declare accesses in
-    // setup and record commands in execute. Execute() culls passes whose results are unused, takes
-    // transients from the pool, inserts transitions and UAV barriers, then binds and clears targets.
+    // Per-frame graph: passes declare accesses in setup and record commands in execute. Execute()
+    // culls unused passes, allocates transients, inserts barriers, and binds and clears targets.
     class RenderGraph
     {
     public:
@@ -148,6 +150,8 @@ namespace atmos
             ReadWrite,
             CopySource,
             CopyDestination,
+            AccelerationStructureBuild,
+            AccelerationStructureRead,
         };
 
         struct PassAccess

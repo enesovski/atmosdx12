@@ -21,6 +21,10 @@ namespace atmos
         DirectLighting,    // sun and local lights only
         IndirectLighting,  // ambient and reflections only
         Reflections,       // reflected radiance (SSR over probes over sky), before the BRDF scale
+        PathTracing,       // the progressive reference path tracer instead of the raster frame
+        RayTracedShadows,  // the denoised RT sun visibility (the mask also holds three local lights)
+        RayTracingInstances,  // primary rays through the TLAS, colored by instance (checks the RT scene)
+        GlobalIllumination,   // diffuse irradiance from DDGI (or the sky / SSGI fallback), as on a white surface
         Count,
     };
 
@@ -51,8 +55,7 @@ namespace atmos
         Aces,       // the classic filmic curve
     };
 
-    // Renderer quality switches, saved with the scene (Unity's Lighting settings / an Unreal
-    // post-process volume). Plain data, so the scene stays graphics-free.
+    // Renderer quality switches, saved with the scene. Plain data, so the scene stays graphics-free.
     struct RenderSettings
     {
         // Viewport state, not saved.
@@ -96,6 +99,25 @@ namespace atmos
         // Contact shadows
         bool contactShadows = true;
         float contactShadowLength = 0.3f;   // meters marched toward the light
+
+        // Ray tracing (needs DXR 1.1; otherwise the raster technique runs)
+        bool rayTracedShadows = true;           // sun and three local lights; replaces cascades and atlas tiles
+        bool rayTracedAmbientOcclusion = true;  // replaces GTAO
+        bool rayTracedReflections = true;       // replaces the SSR trace
+        float rtReflectionMaxRoughness = 0.6f;  // rougher surfaces use probes and sky (one ray there is just noise)
+        bool rtDenoiser = true;                 // off shows the raw one-ray-per-pixel signal
+
+        // Global illumination
+        bool globalIllumination = true;         // DDGI probes with ray tracing; SSGI (if on) and the sky without
+        float giProbeSpacing = 1.25f;           // meters between probes
+        uint32_t giRaysPerProbe = 160;          // 32 of them only place and classify probes
+        float giHysteresis = 0.97f;             // share of the old probe value kept each frame
+        bool giProbeRelocation = true;          // move probes out of walls and switch off useless ones
+        bool screenSpaceGlobalIllumination = true;  // the fallback without ray tracing
+
+        // Path tracer (the Path Tracing view mode)
+        uint32_t pathTracerMaxBounces = 8;
+        uint32_t pathTracerMaxSamples = 4096;   // accumulation stops here
 
         // Material quality
         bool specularAntiAliasing = true;   // roughness from normal variance (Tokuyoshi & Kaplanyan)

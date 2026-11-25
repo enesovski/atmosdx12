@@ -19,10 +19,9 @@ namespace atmos::editor
 {
     class ViewportProjection;
 
-    // The scene view: the renderer draws into an offscreen texture at this panel's size, shown as an
-    // image with editor overlays on top (toolbar, stats, light icons, gizmo). Clicking selects,
-    // models dropped from the content browser are placed where they land. A captured frame can be
-    // compared against the live image with a split slider (A/B).
+    // The scene view: the scene renders into a texture at this panel's size, with toolbar, stats,
+    // light icons and gizmo on top. Click selects, dropped models are placed, and a captured frame
+    // can be compared against the live one (A/B split).
     class ViewportPanel final : public Panel
     {
     public:

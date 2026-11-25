@@ -1,9 +1,7 @@
 #include "Common.hlsli"
 
-// Physically based bloom (Jimenez 2014, "Next Generation Post Processing in Call of Duty: AW"):
-// no threshold; a chain of 13-tap downsamples, then 3x3 tent upsamples that add each level back.
-// The tonemapper mixes a small share of the result into the image, so every bright pixel glows a
-// little, in proportion to its energy.
+// Thresholdless bloom (Jimenez 2014): 13-tap downsamples, then 3x3 tent upsamples that add each
+// level back. The tonemapper mixes a small share in.
 
 // Mirrors BloomConstants in postprocess/Bloom.cpp.
 struct BloomConstants

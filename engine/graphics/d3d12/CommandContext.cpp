@@ -29,6 +29,10 @@ namespace atmos
 
         commandList_ = commandList;
         boundPipelineType_ = PipelineType::Graphics;
+        commandList4_.Reset();
+
+        if (device_.SupportsRayTracing())
+            ThrowIfFailed(commandList->QueryInterface(IID_PPV_ARGS(&commandList4_)), "Command list has no DXR interface");
 
         // Directly indexed heaps must be set before the root signature.
         ID3D12DescriptorHeap* heaps[] = { device_.GetShaderResourceHeap().GetHeap() };
@@ -43,6 +47,7 @@ namespace atmos
     {
         FlushBarriers();
         commandList_ = nullptr;
+        commandList4_.Reset();
     }
 
     void CommandContext::Transition(Texture& texture, D3D12_RESOURCE_STATES newState)
@@ -79,7 +84,7 @@ namespace atmos
 
     void CommandContext::MarkDecayedToCommon(Buffer& buffer)
     {
-        if (buffer.GetDesc().memory == BufferMemory::GpuOnly)
+        if (buffer.GetDesc().memory == BufferMemory::GpuOnly && !HasUsage(buffer.GetDesc().usage, BufferUsage::AccelerationStructure))
             buffer.state_ = D3D12_RESOURCE_STATE_COMMON;
     }
 

@@ -24,6 +24,9 @@ engine/ (AtmosEngine.lib)
    graphics/lighting/           LightSetup (lights, shadow views, cascades), SkyLight (IBL), ReflectionProbes,
                                 LightingTypes
    graphics/screenspace/        DepthPyramid (Hi-Z), AmbientOcclusion (GTAO), ScreenSpaceReflections
+   graphics/gi/                 DdgiVolume (DDGI probes, ray-traced; docs/phase-8-plan.md)
+   graphics/raytracing/         RayTracingScene (BLAS/TLAS), RayTracedShadows, RayTracedAmbientOcclusion,
+                                RayTracedReflections, RayTracingDenoiser, PathTracer (docs/ray-tracing.md)
    graphics/rendergraph/        RenderGraph, TransientResourcePool
    graphics/passes/             DepthPrepass, ShadowPass, GBufferPass, LightClusteringPass, DeferredLightingPass,
                                 SkyPass, TransparentPass, TonemapPass, EditorOverlayPass
@@ -37,7 +40,8 @@ engine/ (AtmosEngine.lib)
                                   Common.hlsli    view constants, samplers, fullscreen helpers
                                   Scene/          draw/material loading, vertex processing, GBuffer encoding
                                   Lighting/       BRDF, clusters, shadows, IBL, AO, contact shadows, reflection
-                                                  probes, SurfaceLighting (shared lighting)
+                                                  probes, GGX sampling, SurfaceLighting (shared lighting)
+                                  RayTracing/     ray queries, hit surfaces, hit lighting
                                   Sky/            analytic sky model
                                   Passes/         one entry-point file per pass
 ```
@@ -250,6 +254,7 @@ graph.AddPass(L"Sky",
   | `ReadDepth` | DEPTH_READ, with a read-only DSV |
   | `ReadWriteTexture(t, mip)` | UAV, one mip or all |
   | `ReadBuffer` / `ReadWriteBuffer` | SRV / UAV |
+  | `BuildAccelerationStructure` / `ReadAccelerationStructure` | none: acceleration structures keep their own state; the graph orders the passes and adds a UAV barrier |
 
   Several reads of one resource in one pass combine into one state. `WriteDepth` takes an optional array slice, so
   each cascade is its own pass with its own clear. Consecutive UAV accesses get a UAV barrier.
@@ -362,6 +367,36 @@ graph.AddPass(L"Sky",
   through. Lighting Only, Direct Lighting, Indirect Lighting and Reflections are lit and go through exposure and
   the display transform.
 
+## Ray tracing (`graphics/raytracing/`, `shaders/RayTracing/`, docs/ray-tracing.md)
+
+- **Optional.** `GraphicsDevice::SupportsRayTracing()` is true with DXR 1.1 (and without `--no-ray-tracing`). Only
+  then does `SceneRenderer` create its `RayTracingPasses`; otherwise every effect runs its raster technique.
+- **Inline ray queries** (`RayQuery`) in ordinary compute passes, reading the same bindless vertex, material and
+  lighting data as the raster passes. No shader tables.
+- **Scene.** `RayTracingScene` builds a BLAS per `Mesh` (one geometry per submesh, opaque unless masked or blended)
+  the first frame it is drawn, compacts it a few frames later from the GPU-reported size, and builds the TLAS every
+  frame from `GpuScene`'s instances. `InstanceID` is the instance's first draw, so a hit's draw is
+  `InstanceID() + GeometryIndex()`; `GpuScene` writes a `RayGeometryData` per draw (buffer indices, index offset,
+  flags) beside `DrawData`.
+- **Effects** replace their raster counterparts when on: RT shadows (sun + three lights in one mask, read by
+  deferred lighting instead of cascades and atlas tiles), RT AO (GTAO's output layout), RT reflections (filtered by
+  SSR's resolve and temporal passes). Shadows and AO share `RayTracingDenoiser` (temporal + 3 a-trous passes).
+- **Path tracer:** the `Path Tracing` view mode replaces the raster frame up to post-processing and accumulates one
+  path per pixel per frame until the scene, camera or settings change.
+
+## Global illumination (`graphics/gi/`, `Lighting/DDGI.hlsli`, docs/phase-8-plan.md)
+
+- **DDGI** (`DdgiVolume`, with ray tracing): a probe grid fitted to the scene's bounds. Every frame each probe
+  traces rays (lit with last frame's probes, so bounces accumulate), and the results blend into octahedral
+  irradiance and distance atlases. Probes inside walls step out or switch off. It runs right after the TLAS build,
+  before probe captures, so everything lit later reads it through `LightingResources::ddgi` and the `ddgi*`
+  fields of `LightingConstants`.
+- **Sampling** in `EvaluateIndirectLighting`: eight probes weighted by position, facing and Chebyshev visibility
+  replace the sky SH as diffuse irradiance, for deferred lighting, transparents, probe captures and RT hits.
+- **SSGI** (fallback without ray tracing): `ScreenSpaceReflections` in `GlobalIllumination` mode traces cosine rays
+  through the Hi-Z; `RayTracingDenoiser` filters it; deferred lighting blends it over the sky SH by the share of
+  rays that hit.
+
 ## Binding model (bindless)
 
 There is one root signature for every pipeline (`BindlessRootSignature.h`):
@@ -438,7 +473,12 @@ There is one root signature for every pipeline (`BindlessRootSignature.h`):
 | Ambient occlusion | GTAO, half resolution, bent normals, temporal | SSAO, HBAO+ | Unreal, XeGTAO, Call of Duty |
 | Screen-space reflections | Stochastic SSR through a Hi-Z, ray reuse, temporal | Linear march; cone tracing | Frostbite, Unreal, FidelityFX SSSR |
 | Local reflections | Box probes captured by the full renderer, blended smallest first | Baked probes; planar reflections | Unity realtime probes, HDRP, Unreal box captures |
-| Contact shadows | Screen-space march in deferred lighting | Ray-traced shadows (Phase 7) | Unreal, HDRP |
+| Contact shadows | Screen-space march in deferred lighting | Ray-traced shadows | Unreal, HDRP |
+| Ray tracing API | DXR 1.1 inline ray queries in compute, optional at runtime | DXR 1.0 pipelines and shader tables | Lumen and most hybrid renderers trace shadows and AO inline |
+| RT denoising | Own temporal + a-trous (shadows, AO); SSR's filters (reflections) | NVIDIA NRD; AMD FidelityFX denoisers | SVGF-style filters are common; Unreal and Frostbite ship their own |
+| Reference renderer | Progressive path tracer in the viewport | Export to an offline renderer | Unreal's Path Tracer, Omniverse |
+| Diffuse GI | DDGI probe volume, ray-traced, one volume fitted to the scene | Lumen surface cache; voxel cone tracing; baked lightmaps | RTXGI, Frostbite; Unreal 5 uses Lumen |
+| GI without ray tracing | SSGI over the sky SH | Probes updated from raster captures | Unreal's SSGI, HDRP's SSGI |
 | Transparency | Forward pass, back to front, shared lighting code | Order-independent transparency | Most engines, including Unreal and HDRP |
 | Scene files | JSON, paths relative to the file | YAML (Unity), binary packages (Unreal), USD | |
 
@@ -447,10 +487,14 @@ There is one root signature for every pipeline (`BindlessRootSignature.h`):
 - TAA is the only upscaler (no FSR/DLSS yet); grading is analytic (no LUT); hot reload rebuilds the whole scene
   renderer, resetting TAA history, exposure and the sky capture.
 
-- Shadow maps are re-rendered every frame (no static caching); no soft penumbrae.
-- Diffuse ambient is the sky's SH everywhere (GTAO only darkens it locally); reflection probes give specular only.
-  Probes are axis-aligned, at most 16, captured without screen-space effects and sun-shadowed only inside the
-  camera's cascades.
+- Shadow maps are re-rendered every frame (no static caching); soft penumbrae only with ray-traced shadows, which
+  cover the sun and three local lights.
+- Ray tracing: hit lighting tests every local light; blended materials are invisible to rays; the TLAS is rebuilt
+  every frame; the path tracer has no MIS and no environment importance sampling.
+- Without ray tracing, diffuse ambient is the sky's SH with SSGI over it; rays that leave the screen still see the
+  sky. With ray tracing, DDGI uses one volume over the whole scene (no cascades), at most 16,384 probes.
+- Reflection probes give specular only; they are axis-aligned, at most 16, captured without screen-space effects
+  and sun-shadowed only inside the camera's cascades.
 - SSR reflects only what is on screen and in the depth buffer; transparents get probes and sky but no SSR or GTAO.
 - Transparents are sorted per draw, not per triangle; one blend mode (alpha), no refraction.
 - At most 1,024 lights per frame and 128 per cluster; extra lights in a full cluster are dropped.

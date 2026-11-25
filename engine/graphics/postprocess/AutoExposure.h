@@ -12,9 +12,8 @@ namespace atmos
     class ShaderCompiler;
     struct RenderSettings;
 
-    // Eye adaptation (shaders/Passes/AutoExposure.hlsl): a luminance histogram of the post-chain input,
-    // averaged between percentiles and adapted over time. Owns the persistent state buffer whose
-    // second float is the exposure multiplier the tonemapper applies (manual mode writes 2^compensation).
+    // Histogram eye adaptation. Owns the persistent state buffer; its second float is the exposure
+    // the tonemapper applies (2^compensation in manual mode).
     class AutoExposure
     {
     public:

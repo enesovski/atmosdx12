@@ -9,7 +9,7 @@ namespace atmos::editor
             return ImVec4(((rgb >> 16) & 0xFF) / 255.0f, ((rgb >> 8) & 0xFF) / 255.0f, (rgb & 0xFF) / 255.0f, alpha);
         }
 
-        // Neutral greys like Unreal 5, one blue accent like Unity.
+        // Neutral greys with one blue accent.
         constexpr ThemeColors DarkColors{
             .background = Hex(0x151515),
             .panel = Hex(0x1F1F1F),
@@ -106,7 +106,7 @@ namespace atmos::editor
             colors[ImGuiCol_ResizeGripHovered] = c.accentDim;
             colors[ImGuiCol_ResizeGripActive] = c.accent;
 
-            // Unreal-style tabs: the active tab is raised, the rest blend into the bar.
+            // The active tab is raised, the rest blend into the bar.
             colors[ImGuiCol_Tab] = c.panel;
             colors[ImGuiCol_TabHovered] = Lighten(c.panelRaised, 0.06f);
             colors[ImGuiCol_TabSelected] = c.panelRaised;

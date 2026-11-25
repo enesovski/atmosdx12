@@ -1,6 +1,6 @@
 #include "Common.hlsli"
 
-// Draws an outline around the selection mask (Unity/Unreal-style), plus a faint tint inside it.
+// Draws an outline around the selection mask, plus a faint tint inside it.
 // The whole silhouette is outlined, including parts hidden behind other geometry.
 
 // Mirrors OutlineConstants in EditorOverlayPass.cpp.

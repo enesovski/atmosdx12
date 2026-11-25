@@ -23,6 +23,7 @@ namespace atmos
             renderLight.innerConeDegrees = light.innerConeDegrees;
             renderLight.outerConeDegrees = light.outerConeDegrees;
             renderLight.castsShadows = light.castsShadows;
+            renderLight.sourceRadius = light.sourceRadius;
         }
     }
 
@@ -40,6 +41,7 @@ namespace atmos
         out.sky.sunAzimuthDegrees = scene.environment.sunAzimuthDegrees;
         out.sky.sunElevationDegrees = scene.environment.sunElevationDegrees;
         out.sky.sunIntensity = scene.environment.sunIntensity;
+        out.sky.sunAngularDiameterDegrees = scene.environment.sunAngularDiameterDegrees;
         out.settings = scene.renderSettings;
         out.meshInstances.clear();
         out.lights.clear();

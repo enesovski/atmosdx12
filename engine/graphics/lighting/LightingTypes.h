@@ -23,6 +23,7 @@ namespace atmos
 
     inline constexpr uint32_t NoShadowView = UINT32_MAX;
     inline constexpr uint32_t NoResource = UINT32_MAX;  // an unbound bindless index in LightingConstants
+    inline constexpr uint32_t RayTracedShadowLights = 3;  // local lights in the RT shadow mask (the sun is channel 0)
 
     // Bits of LightingConstants::flags; mirrored in shaders/Lighting/LightingCommon.hlsli.
     namespace LightingFlags
@@ -43,7 +44,8 @@ namespace atmos
         float spotScale;
         float spotOffset;
         uint32_t shadowViewIndex;
-        uint32_t padding[2];
+        float sourceRadius;         // meters, for ray-traced soft shadows
+        uint32_t rtShadowChannel;   // channel of the RT shadow mask (1-3), or NoShadowView
     };
 
     static_assert(sizeof(LightGpuData) == 64);
@@ -101,10 +103,25 @@ namespace atmos
         uint32_t probeCubeArrayIndex;
         uint32_t flags;                  // LightingFlags
         float contactShadowLength;
-        uint32_t padding;
+        uint32_t rtShadowMaskIndex;      // RT shadow mask (sun, 3 lights), or NoResource
+
+        // DDGI probe volume (graphics/gi/DdgiVolume.h); ddgiEnabled is 0 without one.
+        DirectX::XMFLOAT3 ddgiOrigin;    // position of probe (0, 0, 0)
+        uint32_t ddgiEnabled;
+        DirectX::XMFLOAT3 ddgiSpacing;   // meters between probes per axis
+        uint32_t ddgiIrradianceIndex;
+        uint32_t ddgiCounts[3];
+        uint32_t ddgiDistanceIndex;
+        uint32_t ddgiProbeDataIndex;
+        float ddgiNormalBias;            // lookup offsets, in units of the smallest spacing
+        float ddgiViewBias;
+        float ddgiMaxDistance;           // meters a probe's distance map stores at most
+
+        uint32_t ssgiIndex;              // SSGI (radiance, confidence), or NoResource
+        uint32_t padding[3];
     };
 
-    static_assert(sizeof(LightingConstants) == 208);
+    static_assert(sizeof(LightingConstants) == 288);
     static_assert(offsetof(LightingConstants, cascadeSplits) == 96);
     static_assert(offsetof(LightingConstants, irradianceSHIndex) == 144);
 
@@ -125,6 +142,16 @@ namespace atmos
         uint32_t probeCount = 0;
     };
 
+    // DDGI probe volume outputs (graphics/gi/DdgiVolume.h); invalid without a volume.
+    struct DdgiResources
+    {
+        RGTexture irradiance;
+        RGTexture distance;
+        RGBuffer probeData;
+
+        bool IsValid() const { return irradiance.IsValid(); }
+    };
+
     // Graph resources a lit pass reads; invalid handles mean the feature is off this frame.
     struct LightingResources
     {
@@ -134,6 +161,7 @@ namespace atmos
         RGBuffer clusterLightIndices;
         SkyLightResources skyLight;
         ReflectionProbeResources reflectionProbes;
+        DdgiResources ddgi;
     };
 
     // Declares the reads of every valid lighting resource for a lit pass.

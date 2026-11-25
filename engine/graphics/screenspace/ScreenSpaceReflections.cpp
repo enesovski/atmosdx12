@@ -31,6 +31,7 @@ namespace atmos
             float maxRoughness;
             float thickness;
             uint32_t flags;            // SsrFlags
+            uint32_t radianceIndex;    // ray-traced radiance (resolve with SsrFlags::RayTraced)
         };
 
         // Mirrors the SsrFlag values in Passes/ScreenSpaceReflections.hlsl.
@@ -38,13 +39,15 @@ namespace atmos
         {
             constexpr uint32_t ResetHistory = 1u << 0;
             constexpr uint32_t ColorValid = 1u << 1;
+            constexpr uint32_t RayTraced = 1u << 2;
+            constexpr uint32_t Diffuse = 1u << 3;
         }
 
         PipelineState CreatePipeline(const GraphicsDevice& device, const ShaderCompiler& compiler, const wchar_t* entry,
-                                     const wchar_t* name)
+                                     std::wstring name)
         {
             return PipelineState::CreateCompute(device, {
-                .debugName = name,
+                .debugName = std::move(name),
                 .computeShader = compiler.Compile(L"Passes/ScreenSpaceReflections.hlsl", entry, ShaderStage::Compute).Get(),
             });
         }
@@ -55,11 +58,14 @@ namespace atmos
         }
     }
 
-    ScreenSpaceReflections::ScreenSpaceReflections(GraphicsDevice& device, const ShaderCompiler& compiler)
+    ScreenSpaceReflections::ScreenSpaceReflections(GraphicsDevice& device, const ShaderCompiler& compiler,
+                                                   ScreenSpaceTraceMode mode)
         : device_(device),
-          tracePipeline_(CreatePipeline(device, compiler, L"CSTrace", L"SSR Trace")),
-          resolvePipeline_(CreatePipeline(device, compiler, L"CSResolve", L"SSR Resolve")),
-          temporalPipeline_(CreatePipeline(device, compiler, L"CSTemporal", L"SSR Temporal"))
+          mode_(mode),
+          name_(mode == ScreenSpaceTraceMode::GlobalIllumination ? L"SSGI" : L"SSR"),
+          tracePipeline_(CreatePipeline(device, compiler, L"CSTrace", name_ + L" Trace")),
+          resolvePipeline_(CreatePipeline(device, compiler, L"CSResolve", name_ + L" Resolve")),
+          temporalPipeline_(CreatePipeline(device, compiler, L"CSTemporal", name_ + L" Temporal"))
     {
     }
 
@@ -75,7 +81,7 @@ namespace atmos
                 .height = height,
                 .format = Format,
                 .usage = TextureUsage::ShaderResource | TextureUsage::UnorderedAccess,
-                .debugName = i == 0 ? L"SSR History 0" : L"SSR History 1",
+                .debugName = name_ + (i == 0 ? L" History 0" : L" History 1"),
             });
         }
 
@@ -84,7 +90,7 @@ namespace atmos
             .height = height,
             .format = GraphicsConfig::HdrColorFormat,
             .usage = TextureUsage::ShaderResource,
-            .debugName = L"SSR Previous Color",
+            .debugName = name_ + L" Previous Color",
         });
 
         historyValid_ = false;
@@ -97,35 +103,20 @@ namespace atmos
     {
         EnsureTextures(width, height);
 
-        const bool colorValid = previousColorValid_;
-        const DirectX::XMFLOAT4X4 colorViewProjection = colorViewProjection_;
-
-        const uint32_t previous = current_;
-        current_ ^= 1;
-
-        const RGTexture history = graph.ImportTexture(history_[previous], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-        const RGTexture output = graph.ImportTexture(history_[current_], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-        const RGTexture previousColor = graph.ImportTexture(previousColor_, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-
         const uint32_t halfWidth = (width + 1) / 2;
         const uint32_t halfHeight = (height + 1) / 2;
         const RGTexture trace = graph.CreateTexture(
-            { .width = halfWidth, .height = halfHeight, .format = TraceFormat, .debugName = L"SSR Rays" });
-        const RGTexture resolved = graph.CreateTexture(
-            { .width = width, .height = height, .format = Format, .debugName = L"SSR Resolved" });
-        const RGTexture hitDistance = graph.CreateTexture(
-            { .width = width, .height = height, .format = HitDistanceFormat, .debugName = L"SSR Hit Distance" });
+            { .width = halfWidth, .height = halfHeight, .format = TraceFormat, .debugName = name_ + L" Rays" });
 
+        const bool diffuse = mode_ == ScreenSpaceTraceMode::GlobalIllumination;
         const SsrConstants base{
             .frameIndex = frameNumber,
             .maxRoughness = settings.ssrMaxRoughness,
             .thickness = settings.ssrThickness,
-            .flags = (reset || !historyValid_ ? SsrFlags::ResetHistory : 0u) | (colorValid ? SsrFlags::ColorValid : 0u),
+            .flags = diffuse ? SsrFlags::Diffuse : 0u,
         };
 
-        historyValid_ = true;
-
-        graph.AddPass(L"SSR Trace",
+        graph.AddPass(name_ + L" Trace",
             [&](RGBuilder& builder) {
                 builder.ReadTexture(depth);
                 builder.ReadTexture(gbuffer.b);
@@ -145,24 +136,80 @@ namespace atmos
                 context.commands.Dispatch(GroupCount(halfWidth), GroupCount(halfHeight));
             });
 
-        graph.AddPass(L"SSR Resolve",
+        return AddFiltering(graph, depth, gbuffer, trace, {}, width, height,
+                            { frameNumber, settings.ssrMaxRoughness, settings.ssrThickness, reset, false });
+    }
+
+    RGTexture ScreenSpaceReflections::AddRayTracedFiltering(RenderGraph& graph, RGTexture depth, const GBufferTargets& gbuffer,
+                                                            RGTexture rays, RGTexture radiance, uint32_t width,
+                                                            uint32_t height, float maxRoughness, uint32_t frameNumber,
+                                                            bool reset)
+    {
+        EnsureTextures(width, height);
+        return AddFiltering(graph, depth, gbuffer, rays, radiance, width, height,
+                            { frameNumber, maxRoughness, 0.0f, reset, true });
+    }
+
+    RGTexture ScreenSpaceReflections::AddFiltering(RenderGraph& graph, RGTexture depth, const GBufferTargets& gbuffer,
+                                                   RGTexture rays, RGTexture radiance, uint32_t width, uint32_t height,
+                                                   const FilterParameters& parameters)
+    {
+        const bool colorValid = previousColorValid_;
+        const DirectX::XMFLOAT4X4 colorViewProjection = colorViewProjection_;
+        const bool rayTraced = parameters.rayTraced;
+
+        const uint32_t previous = current_;
+        current_ ^= 1;
+
+        const RGTexture history = graph.ImportTexture(history_[previous], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        const RGTexture output = graph.ImportTexture(history_[current_], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        const RGTexture previousColor =
+            rayTraced ? RGTexture{} : graph.ImportTexture(previousColor_, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+
+        const RGTexture resolved = graph.CreateTexture(
+            { .width = width, .height = height, .format = Format, .debugName = name_ + L" Resolved" });
+        const RGTexture hitDistance = graph.CreateTexture(
+            { .width = width, .height = height, .format = HitDistanceFormat, .debugName = name_ + L" Hit Distance" });
+
+        const SsrConstants base{
+            .frameIndex = parameters.frameNumber,
+            .maxRoughness = parameters.maxRoughness,
+            .thickness = parameters.thickness,
+            .flags = (parameters.reset || !historyValid_ ? SsrFlags::ResetHistory : 0u) |
+                     (colorValid ? SsrFlags::ColorValid : 0u) | (rayTraced ? SsrFlags::RayTraced : 0u) |
+                     (mode_ == ScreenSpaceTraceMode::GlobalIllumination ? SsrFlags::Diffuse : 0u),
+        };
+
+        historyValid_ = true;
+
+        graph.AddPass(rayTraced ? L"RT Reflections Resolve" : name_ + L" Resolve",
             [&](RGBuilder& builder) {
                 builder.ReadTexture(depth);
                 builder.ReadTexture(gbuffer.b);
                 builder.ReadTexture(gbuffer.c);
-                builder.ReadTexture(trace);
-                builder.ReadTexture(previousColor);
+                builder.ReadTexture(rays);
+
+                if (rayTraced)
+                    builder.ReadTexture(radiance);
+                else
+                    builder.ReadTexture(previousColor);
+
                 builder.ReadWriteTexture(resolved);
                 builder.ReadWriteTexture(hitDistance);
             },
-            [this, base, depth, gbuffer, trace, previousColor, resolved, hitDistance, width, height,
-             colorViewProjection](RGContext& context) {
+            [this, base, depth, gbuffer, rays, radiance, previousColor, resolved, hitDistance, width, height,
+             colorViewProjection, rayTraced](RGContext& context) {
                 SsrConstants constants = base;
                 constants.depthIndex = context.GetTexture(depth).GetSrvIndex();
                 constants.normalIndex = context.GetTexture(gbuffer.b).GetSrvIndex();
                 constants.materialIndex = context.GetTexture(gbuffer.c).GetSrvIndex();
-                constants.inputIndex = context.GetTexture(trace).GetSrvIndex();
-                constants.previousColorIndex = context.GetTexture(previousColor).GetSrvIndex();
+                constants.inputIndex = context.GetTexture(rays).GetSrvIndex();
+
+                if (rayTraced)
+                    constants.radianceIndex = context.GetTexture(radiance).GetSrvIndex();
+                else
+                    constants.previousColorIndex = context.GetTexture(previousColor).GetSrvIndex();
+
                 constants.outputUav = context.GetTexture(resolved).GetUavIndex();
                 constants.hitDistanceUav = context.GetTexture(hitDistance).GetUavIndex();
                 context.commands.SetPipeline(resolvePipeline_);
@@ -171,7 +218,11 @@ namespace atmos
                 context.commands.Dispatch(GroupCount(width), GroupCount(height));
             });
 
-        graph.AddPass(L"SSR Temporal",
+        // Diffuse light needs heavier filtering than SSR's clipped history; the caller denoises it.
+        if (mode_ == ScreenSpaceTraceMode::GlobalIllumination)
+            return resolved;
+
+        graph.AddPass(rayTraced ? L"RT Reflections Temporal" : name_ + L" Temporal",
             [&](RGBuilder& builder) {
                 builder.ReadTexture(depth);
                 builder.ReadTexture(gbuffer.c);
@@ -206,7 +257,7 @@ namespace atmos
 
         const RGTexture destination = graph.ImportTexture(previousColor_, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 
-        graph.AddPass(L"SSR Color Copy",
+        graph.AddPass(name_ + L" Color Copy",
             [&](RGBuilder& builder) {
                 builder.CopySource(sceneColor);
                 builder.CopyDestination(destination);

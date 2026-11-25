@@ -29,6 +29,9 @@ namespace atmos
         const DirectX::BoundingBox& GetSubmeshBounds(size_t submesh) const { return submeshBounds_[submesh]; }
         const std::string& GetName() const { return name_; }
 
+        // Unique for the process lifetime, so caches keyed by it never confuse a new mesh at an old address.
+        uint64_t GetId() const { return id_; }
+
     private:
         Buffer positions_;
         Buffer attributes_;
@@ -37,5 +40,6 @@ namespace atmos
         DirectX::BoundingBox localBounds_;
         std::vector<DirectX::BoundingBox> submeshBounds_;
         std::string name_;
+        uint64_t id_;
     };
 }

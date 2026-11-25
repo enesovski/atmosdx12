@@ -32,12 +32,9 @@ namespace atmos
 
     static_assert(sizeof(ReflectionProbeGpuData) == 48);
 
-    // Box reflection probes (Unity's realtime probes / Unreal's box reflection captures): storage,
-    // capture scheduling and filtering. SceneRenderer renders the six faces of a capture with its own
-    // passes and hands each face to AddFaceCopy; AddFiltering then turns the raw cube into GGX mips.
-    //
-    // A probe is (re)captured when it is new or moved, or when the scene key changes (sun, lights,
-    // geometry, lighting settings, assets ready), at most one per frame and never while assets load.
+    // Box reflection probes: storage, capture scheduling and GGX filtering. SceneRenderer renders a
+    // capture's faces and hands each to AddFaceCopy. A probe recaptures when new, moved, or when the
+    // scene key changes; at most one per frame, never while assets load.
     class ReflectionProbes
     {
     public:

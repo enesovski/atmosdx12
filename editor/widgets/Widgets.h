@@ -6,11 +6,15 @@
 
 #include <cstddef>
 #include <string>
+#include <string_view>
 
 namespace atmos::editor::widgets
 {
     // Square icon-only button for toolbars, with a tooltip; `selected` shows it pressed.
     bool IconButton(const char* id, const IconGlyph& icon, const char* tooltip, bool selected = false);
+
+    // "<icon>  text", for buttons and menu items.
+    std::string IconLabel(const IconGlyph& icon, std::string_view text);
 
     // Icon + text button that looks like a dropdown ("Lit v"); opens `popupId` when clicked.
     void DropdownButton(const char* label, const IconGlyph& icon, const char* popupId, const char* tooltip = nullptr);
@@ -21,8 +25,7 @@ namespace atmos::editor::widgets
         bool toggled = false;  // the enable checkbox changed
     };
 
-    // Full-width collapsible header (Unity component / Unreal category), with an optional enable
-    // checkbox on the right. Right-clicking the header opens `contextMenu` (use ImGui::BeginPopup).
+    // Full-width collapsible header with an optional enable checkbox. Right-click opens `contextMenu`.
     SectionState SectionHeader(const char* label, const IconGlyph& icon, bool* enabled = nullptr,
                                const char* contextMenu = nullptr, bool defaultOpen = true);
 

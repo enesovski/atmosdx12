@@ -12,9 +12,7 @@ namespace atmos
     class GraphicsDevice;
     class ShaderCompiler;
 
-    // Temporal anti-aliasing and upsampling (shaders/Passes/TemporalAA.hlsl). Owns the two history
-    // textures at the output resolution and ping-pongs between them; the resolved image is the
-    // input of the rest of the post chain.
+    // TAA and upsampling. Owns two ping-ponged history textures at the output resolution.
     class TemporalAA
     {
     public:

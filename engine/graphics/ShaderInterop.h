@@ -13,10 +13,8 @@ namespace atmos
         inline constexpr uint32_t SpecularAntiAliasing = 1u << 0;
     }
 
-    // Mirrors ViewConstants in shaders/Common.hlsli; change both together.
-    // Matrices are row-major and multiply row vectors: mul(position, viewProjection).
-    // `projection`, `viewProjection` and its inverse include the TAA jitter, so they match the depth
-    // buffer; motion vectors use the unjittered current and previous matrices.
+    // Mirrors ViewConstants in shaders/Common.hlsli. Row vectors: mul(position, viewProjection).
+    // `projection`, `viewProjection` and its inverse are jittered; motion uses the unjittered ones.
     struct ViewConstants
     {
         DirectX::XMFLOAT4X4 view;

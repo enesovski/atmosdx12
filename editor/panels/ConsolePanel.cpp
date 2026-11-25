@@ -22,7 +22,7 @@ namespace atmos::editor
             return !found.empty();
         }
 
-        // A toggle that shows an icon and a count ("! 3"), like Unity's console filters.
+        // A toggle that shows an icon and a count ("! 3").
         void LevelToggle(const char* id, const IconGlyph& icon, size_t count, bool& enabled, const ImVec4& color)
         {
             const ThemeColors& colors = GetThemeColors();

@@ -4,6 +4,7 @@
 #include "graphics/RenderView.h"
 #include "graphics/d3d12/CommandContext.h"
 #include "graphics/d3d12/GraphicsConfig.h"
+#include "graphics/d3d12/GraphicsDevice.h"
 
 #include <algorithm>
 #include <bit>
@@ -17,7 +18,7 @@ namespace atmos
 {
     namespace
     {
-        constexpr uint32_t JitterSampleCount = 8;     // Halton(2, 3) sequence length, as in Unreal
+        constexpr uint32_t JitterSampleCount = 8;     // Halton(2, 3) sequence length
         constexpr float CameraCutDistance = 2.0f;     // meters moved in one frame
         constexpr float CameraCutCosAngle = 0.866f;   // 30 degrees turned in one frame
         constexpr float MaxDeltaSeconds = 0.25f;
@@ -41,7 +42,7 @@ namespace atmos
         {
             return view != DebugView::Lit && view != DebugView::LightingOnly && view != DebugView::Exposure &&
                    view != DebugView::DirectLighting && view != DebugView::IndirectLighting &&
-                   view != DebugView::Reflections;
+                   view != DebugView::Reflections && view != DebugView::PathTracing;
         }
 
         // Views whose scene color is a full lit image, worth reflecting in later frames.
@@ -144,7 +145,8 @@ namespace atmos
 
         bool UsesTemporalAA(const RenderSettings& settings)
         {
-            return settings.antiAliasing == AntiAliasing::Temporal && !ShowsRawValues(settings.debugView);
+            return settings.antiAliasing == AntiAliasing::Temporal && !ShowsRawValues(settings.debugView) &&
+                   settings.debugView != DebugView::PathTracing;
         }
     }
 
@@ -164,12 +166,46 @@ namespace atmos
           depthPyramid_(device, compiler),
           ambientOcclusion_(device, compiler),
           screenSpaceReflections_(device, compiler),
+          screenSpaceGlobalIllumination_(device, compiler, ScreenSpaceTraceMode::GlobalIllumination),
+          ssgiDenoiser_(device, compiler, L"SSGI Denoise"),
           temporalAA_(device, compiler),
           autoExposure_(device, compiler),
           bloom_(device, compiler),
           tonemapPass_(device, compiler, GraphicsConfig::BackBufferFormat),
-          editorOverlayPass_(device, compiler, GraphicsConfig::BackBufferFormat)
+          editorOverlayPass_(device, compiler, GraphicsConfig::BackBufferFormat),
+          rayTracing_(device.SupportsRayTracing() ? std::make_unique<RayTracingPasses>(device, compiler) : nullptr)
     {
+        stats_.rayTracingSupported = rayTracing_ != nullptr;
+    }
+
+    SceneRenderer::RayTracingPasses::RayTracingPasses(GraphicsDevice& device, const ShaderCompiler& compiler)
+        : scene(device),
+          shadows(device, compiler),
+          ambientOcclusion(device, compiler),
+          reflections(device, compiler),
+          pathTracer(device, compiler),
+          ddgi(device, compiler)
+    {
+    }
+
+    SceneRenderer::RayTracingFeatures SceneRenderer::GetRayTracingFeatures(const RenderSettings& settings) const
+    {
+        if (!rayTracing_)
+            return {};
+
+        RayTracingFeatures features;
+        features.pathTracing = settings.debugView == DebugView::PathTracing;
+        features.instancesView = settings.debugView == DebugView::RayTracingInstances;
+
+        if (!features.pathTracing)
+        {
+            features.shadows = settings.rayTracedShadows;
+            features.ambientOcclusion = settings.ambientOcclusion && settings.rayTracedAmbientOcclusion;
+            features.reflections = settings.rayTracedReflections;
+            features.globalIllumination = settings.globalIllumination;
+        }
+
+        return features;
     }
 
     ViewConstants SceneRenderer::Prepare(uint32_t frameIndex, const RenderScene& scene, const RenderView& view,
@@ -210,13 +246,40 @@ namespace atmos
         gpuScene_.Update(frameIndex, scene, resetHistory_);
         lightSetup_.Prepare(scene, jitteredView);
 
+        rayTracingFeatures_ = GetRayTracingFeatures(scene.settings);
+        rayTracedShadowLights_.fill(NoShadowView);
+
+        if (rayTracingFeatures_.shadows)
+            rayTracedShadowLights_ = lightSetup_.AssignRayTracedShadows(scene, view.position);
+
+        if (rayTracingFeatures_.Any())
+        {
+            rayTracing_->scene.Prepare(frameIndex, gpuScene_);
+            stats_.rayTracing = rayTracing_->scene.GetStats();
+        }
+
+        ddgiActive_ = rayTracingFeatures_.globalIllumination && rayTracing_->ddgi.Prepare(gpuScene_, scene.settings);
+        stats_.giProbes = ddgiActive_ ? rayTracing_->ddgi.GetProbeCount() : 0;
+        stats_.giProbeCounts = ddgiActive_ ? rayTracing_->ddgi.GetCounts() : XMUINT3{};
+
+        // Radians per render pixel, the starting spread of ray cones.
+        pixelSpread_ = 2.0f / (view.projectionMatrix._22 * static_cast<float>(renderHeight));
+
         XMFLOAT4X4 unjittered;
         XMStoreFloat4x4(&unjittered, unjitteredViewProjection);
         overlayViewIndex_ = lightSetup_.AddCameraView(unjittered, view.position);
 
-        // At most one reflection probe captures per frame; its faces become extra views.
+        // At most one reflection probe captures per frame; its faces become extra views. The path tracer
+        // renders no probes, so captures wait until it is off.
+        // Captures include DDGI, so they redo once the probe volume restarts and once it has converged.
+        uint64_t probeSceneKey = ComputeProbeSceneKey(scene);
+
+        if (ddgiActive_)
+            probeSceneKey ^= 0x9E3779B97F4A7C15ull * (rayTracing_->ddgi.GetRevision() + 1ull);
+
         const std::optional<XMFLOAT3> probeCapture =
-            reflectionProbes_.Prepare(frameIndex, scene, view.position, ComputeProbeSceneKey(scene));
+            rayTracingFeatures_.pathTracing ? std::nullopt
+                                            : reflectionProbes_.Prepare(frameIndex, scene, view.position, probeSceneKey);
         capturingProbe_ = probeCapture.has_value();
 
         if (capturingProbe_)
@@ -244,6 +307,9 @@ namespace atmos
         lightingConstants_.viewBufferIndex = viewBuffer_.GetSrvIndex(frameIndex);
         lightingConstants_.lightBufferIndex = lightBuffer_.GetSrvIndex(frameIndex);
 
+        if (ddgiActive_)
+            rayTracing_->ddgi.WriteConstants(lightingConstants_);
+
         // Captures: every light (no camera grid), cascades by bounds, sky-only ambient, the plain lit image.
         probeLightingConstants_ = lightingConstants_;
         probeLightingConstants_.flags = LightingFlags::ProbeCapture;
@@ -260,6 +326,29 @@ namespace atmos
 
         stats_.reflectionProbes = reflectionProbes_.GetProbeCount();
         stats_.reflectionProbesPending = reflectionProbes_.GetPendingCount();
+
+        // Anything that changes the path-traced image restarts its accumulation.
+        if (rayTracingFeatures_.pathTracing)
+        {
+            Hasher hasher;
+            hasher.Add(ComputeProbeSceneKey(scene));
+            hasher.Add(scene.sky.sunAngularDiameterDegrees);
+            hasher.Add(scene.settings.pathTracerMaxBounces);
+
+            for (const RenderLight& light : scene.lights)
+                hasher.Add(light.sourceRadius);
+
+            for (int row = 0; row < 4; ++row)
+            {
+                for (int column = 0; column < 4; ++column)
+                {
+                    hasher.Add(view.viewMatrix.m[row][column]);
+                    hasher.Add(view.projectionMatrix.m[row][column]);
+                }
+            }
+
+            pathTracingKey_ = hasher.Get();
+        }
 
         ViewConstants constants = MakeViewConstants(jitteredView, jitteredView.projectionMatrix, unjittered,
                                                     resetHistory_ ? unjittered : *previousViewProjection_, renderWidth,
@@ -299,9 +388,8 @@ namespace atmos
         }
     }
 
-    // Renders the six faces with the camera's own passes at 128x128, each between a pass that binds
-    // the face's ViewConstants and, after the last face, one that rebinds the camera's. The graph runs
-    // passes in declaration order, so the binds bracket exactly the face passes.
+    // Renders the six faces with the camera's passes, each bracketed by passes that bind the face's
+    // ViewConstants and then restore the camera's (the graph keeps declaration order).
     void SceneRenderer::AddProbeCapture(RenderGraph& graph, const RenderScene& scene, const LightingResources& lighting,
                                         RGTexture probeCubes)
     {
@@ -349,9 +437,63 @@ namespace atmos
         return XMVectorGetX(XMVector3Length(moved)) > CameraCutDistance || turned < CameraCutCosAngle;
     }
 
+    RayTracingInputs SceneRenderer::MakeRayTracingInputs(const RenderScene& scene, RGBuffer tlas,
+                                                         const LightingResources& lighting, RGTexture depth,
+                                                         const GBufferTargets& gbuffer) const
+    {
+        RayTracingInputs inputs;
+        inputs.scene = &rayTracing_->scene;
+        inputs.gpuScene = &gpuScene_;
+        inputs.tlas = tlas;
+        inputs.lightingConstants = lightingConstants_;
+        inputs.lighting = lighting;
+        inputs.depth = depth;
+        inputs.gbuffer = gbuffer;
+        inputs.width = renderWidth_;
+        inputs.height = renderHeight_;
+        inputs.frameNumber = frameNumber_;
+        inputs.pixelSpread = pixelSpread_;
+        inputs.resetHistory = resetHistory_;
+        inputs.denoise = scene.settings.rtDenoiser;
+        return inputs;
+    }
+
+    // The reference path tracer replaces the raster frame up to post-processing.
+    void SceneRenderer::AddPathTracing(RenderGraph& graph, const RenderScene& scene, RGTexture output,
+                                       const PostTonemapHook& postTonemap)
+    {
+        const RGTexture sceneColor = graph.CreateTexture({
+            .width = renderWidth_,
+            .height = renderHeight_,
+            .format = GraphicsConfig::HdrColorFormat,
+            .debugName = L"Scene Color",
+        });
+
+        const RGBuffer tlas = rayTracing_->scene.AddToGraph(graph);
+
+        LightingResources lighting;
+        lighting.skyLight = skyLight_.AddToGraph(graph, scene.sky);
+        lightClusteringPass_.AddToGraph(graph, lightingConstants_, lighting);
+
+        rayTracing_->pathTracer.AddToGraph(graph, MakeRayTracingInputs(scene, tlas, lighting, {}, {}), scene.settings,
+                                           scene.sky, pathTracingKey_, sceneColor);
+        stats_.pathTracingSamples = rayTracing_->pathTracer.GetSampleCount();
+
+        AddPostProcessing(graph, scene, sceneColor, {}, {}, output, postTonemap);
+        editorOverlayPass_.AddToGraph(graph, gpuScene_, scene.overlays, cameraDrawList_, selectionDrawList_,
+                                      lightingConstants_.viewBufferIndex, overlayViewIndex_, {}, output, outputWidth_,
+                                      outputHeight_);
+    }
+
     void SceneRenderer::AddPasses(RenderGraph& graph, const RenderScene& scene, RGTexture output,
                                   const PostTonemapHook& postTonemap)
     {
+        if (rayTracingFeatures_.pathTracing)
+        {
+            AddPathTracing(graph, scene, output, postTonemap);
+            return;
+        }
+
         const uint32_t viewBufferIndex = lightingConstants_.viewBufferIndex;
 
         const RGTexture depth = graph.CreateTexture({
@@ -379,6 +521,13 @@ namespace atmos
         // The light grid only needs the camera, so it is built before a probe capture rebinds the view.
         lightClusteringPass_.AddToGraph(graph, lightingConstants_, lighting);
 
+        // Ray tracing starts here: the DDGI probes light everything after them, probe captures included.
+        const RayTracingFeatures& rt = rayTracingFeatures_;
+        const RGBuffer tlas = rt.Any() ? rayTracing_->scene.AddToGraph(graph) : RGBuffer{};
+
+        if (ddgiActive_)
+            lighting.ddgi = rayTracing_->ddgi.AddToGraph(graph, rayTracing_->scene, gpuScene_, tlas, lightingConstants_, lighting);
+
         // Probe captures see the sky as ambient, never other probes.
         const ReflectionProbeResources probes = reflectionProbes_.AddToGraph(graph);
 
@@ -391,32 +540,79 @@ namespace atmos
         const GBufferTargets gbuffer = gbufferPass_.AddToGraph(graph, gpuScene_, cameraDrawList_, viewBufferIndex, depth,
                                                                sceneColor, renderWidth_, renderHeight_);
 
-        // Screen-space lighting inputs; each is skipped (and costs nothing) when its setting is off.
+        // Screen-space and ray-traced lighting inputs; each is skipped (and costs nothing) when off.
+        // A ray-traced effect replaces its raster counterpart.
         ScreenSpaceLighting screenSpace;
+        RayTracingInputs rayInputs;
 
-        if (settings.ambientOcclusion)
+        if (rt.Any())
+            rayInputs = MakeRayTracingInputs(scene, tlas, lighting, depth, gbuffer);
+
+        if (rt.shadows)
+        {
+            screenSpace.shadowMask = rayTracing_->shadows.AddToGraph(graph, rayInputs, rayTracedShadowLights_,
+                                                                     scene.sky.sunAngularDiameterDegrees);
+        }
+
+        if (rt.ambientOcclusion)
+        {
+            screenSpace.ambientOcclusion = rayTracing_->ambientOcclusion.AddToGraph(graph, rayInputs, settings.aoRadius,
+                                                                                          settings.aoPower);
+        }
+        else if (settings.ambientOcclusion)
         {
             screenSpace.ambientOcclusion = ambientOcclusion_.AddToGraph(graph, depth, gbuffer.b, gbuffer.velocity, renderWidth_,
                                                                         renderHeight_, settings, frameNumber_, resetHistory_);
         }
 
-        if (settings.screenSpaceReflections)
+        // The Hi-Z serves SSR and SSGI; it is culled when neither runs.
+        const bool useSsr = !rt.reflections && settings.screenSpaceReflections;
+        const bool useSsgi = !ddgiActive_ && settings.globalIllumination && settings.screenSpaceGlobalIllumination;
+        const DepthPyramidResult hiZ = useSsr || useSsgi ? depthPyramid_.AddToGraph(graph, depth, renderWidth_, renderHeight_)
+                                                         : DepthPyramidResult{};
+
+        if (rt.reflections)
         {
-            const DepthPyramidResult hiZ = depthPyramid_.AddToGraph(graph, depth, renderWidth_, renderHeight_);
+            screenSpace.reflections = rayTracing_->reflections.AddToGraph(graph, rayInputs, screenSpaceReflections_,
+                                                                          settings.rtReflectionMaxRoughness);
+        }
+        else if (useSsr)
+        {
             screenSpace.reflections = screenSpaceReflections_.AddToGraph(graph, depth, hiZ, gbuffer, renderWidth_, renderHeight_,
                                                                          settings, frameNumber_, resetHistory_);
+        }
+
+        if (useSsgi)
+        {
+            const RGTexture ssgi = screenSpaceGlobalIllumination_.AddToGraph(graph, depth, hiZ, gbuffer, renderWidth_,
+                                                                             renderHeight_, settings, frameNumber_, resetHistory_);
+            screenSpace.globalIllumination = ssgiDenoiser_.AddToGraph(graph, ssgi, depth, gbuffer.b, gbuffer.velocity,
+                                                                      renderWidth_, renderHeight_, resetHistory_);
         }
 
         deferredLightingPass_.AddToGraph(graph, lightingConstants_, lighting, depth, gbuffer, sceneColor, renderWidth_,
                                          renderHeight_, screenSpace);
 
+        if (rt.instancesView)
+            rayTracing_->pathTracer.AddInstancesView(graph, rayInputs, sceneColor);
+
         skyPass_.AddToGraph(graph, scene.sky, depth, sceneColor);
+
+        if (ddgiActive_ && scene.overlays.giProbes)
+            rayTracing_->ddgi.AddProbeView(graph, lightingConstants_, lighting, depth, sceneColor);
+
         transparentPass_.AddToGraph(graph, gpuScene_, cameraDrawList_, viewBufferIndex, lightingConstants_, lighting, depth,
                                     sceneColor);
 
         // The lit image feeds later frames' reflections; debug views keep the last lit copy.
-        if (settings.screenSpaceReflections && ShowsLitImage(settings.debugView))
-            screenSpaceReflections_.AddColorCopy(graph, sceneColor, cameraConstants_.unjitteredViewProjection);
+        if (ShowsLitImage(settings.debugView))
+        {
+            if (useSsr)
+                screenSpaceReflections_.AddColorCopy(graph, sceneColor, cameraConstants_.unjitteredViewProjection);
+
+            if (useSsgi)
+                screenSpaceGlobalIllumination_.AddColorCopy(graph, sceneColor, cameraConstants_.unjitteredViewProjection);
+        }
 
         AddPostProcessing(graph, scene, sceneColor, depth, gbuffer.velocity, output, postTonemap);
 

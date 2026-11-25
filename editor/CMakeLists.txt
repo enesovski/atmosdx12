@@ -55,6 +55,8 @@ add_library(AtmosEditor STATIC
 
     tools/CameraController.h
     tools/CameraController.cpp
+    tools/CameraPath.h
+    tools/CameraPath.cpp
     tools/FileDialogs.h
     tools/FileDialogs.cpp
     tools/Gizmo.h

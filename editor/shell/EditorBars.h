@@ -4,7 +4,7 @@ namespace atmos::editor
 {
     struct EditorContext;
 
-    // The main window's side bars, around the dock space (Unreal's toolbar and status bar).
+    // The main window's side bars, around the dock space (toolbar and status bar).
 
     // The strip under the menu bar: save, undo/redo, transform tools, gizmo space and snapping.
     void DrawToolbar(EditorContext& context);

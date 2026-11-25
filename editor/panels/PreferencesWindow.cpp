@@ -20,7 +20,7 @@ namespace atmos::editor
         bool changed = false;
 
         ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 30.0f, ImGui::GetFontSize() * 28.0f), ImGuiCond_FirstUseEver);
-        const std::string title = std::string(Icon::Settings) + "  Preferences###Preferences";
+        const std::string title = widgets::IconLabel(Icon::Settings, "Preferences###Preferences");
 
         if (ImGui::Begin(title.c_str(), &open_, ImGuiWindowFlags_NoDocking))
         {

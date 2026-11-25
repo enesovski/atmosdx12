@@ -14,10 +14,8 @@ namespace atmos::editor
         Count,
     };
 
-    // Builds the font atlas at `scale` (monitor DPI x user scale) and `baseSize` pixels at 100%.
-    // Uses the Windows UI fonts (Segoe UI, Cascadia Mono, Segoe Fluent Icons) with ImGui's built-in
-    // font as the fallback. Call before the first frame, or with the GPU idle and the backend's
-    // device objects invalidated.
+    // Builds the font atlas (Segoe UI, Cascadia Mono, Segoe Fluent Icons; ImGui's font as fallback) at
+    // `baseSize` px x `scale` (DPI x user scale). Call before the first frame or with the GPU idle.
     void BuildFonts(float scale, float baseSize);
 
     ImFont* GetFont(FontRole role);

@@ -18,7 +18,7 @@ namespace atmos::editor
         float wheel = 0.0f;     // wheel steps this frame
     };
 
-    // Unity/Unreal viewport navigation:
+    // Viewport navigation:
     //   RMB drag         fly: mouse look, WASD move, Q/E down/up, Shift faster, wheel = speed
     //   Alt + LMB drag   orbit around the pivot (the last focused point)
     //   MMB drag         pan

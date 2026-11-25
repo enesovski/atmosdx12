@@ -8,8 +8,7 @@ AtmosDX12 is a C++20 / Direct3D 12 / HLSL (SM 6.6) render engine in development,
 Unreal's rendering layer. `engine/` builds the `AtmosEngine` static library, `editor/` builds the `AtmosEditor`
 library (a docked ImGui editor like Unity's or Unreal's), and `app/` builds the `AtmosDX12` executable that runs it.
 
-**ROADMAP.md is the plan of record.** Phases 0-6 are done; Phase 7 (ray tracing: RT shadows, AO, reflections and
-a reference path tracer) is next. The focus is rendering quality on static scenes (Sponza): reflections, GI and ray
+**ROADMAP.md is the plan of record.** Phases 0-8 are done; Phase 9 (atmosphere and volumetrics) is next. The focus is rendering quality on static scenes (Sponza): reflections, GI and ray
 tracing. Animation, particles and terrain are out of scope. Each phase's
 decisions are recorded in `docs/phase-N-plan.md`. Follow
 the roadmap's order and its "done when" criteria, and say so when a task conflicts with it. ARCHITECTURE.md
@@ -34,11 +33,15 @@ cmake --build build --config Debug
   F11 or F1 fullscreen viewport. Help > Controls lists everything.
 - `--dump-frame` logs the first frame's render graph (live and culled passes) and culling stats.
 - `--gpu-validation` turns on GPU-based validation.
+- `--no-ray-tracing` behaves as if the GPU had no DXR 1.1: every effect uses its raster fallback.
 - `--spawn-lights N` adds N random point lights.
 - `--screenshot file` renders until streaming and probe captures settle (plus 150 frames), saves a PNG of the
   fullscreen viewport, logs per-pass GPU times and exits; with `--view "Reflections"` (any view-mode name) and
   `--camera x,y,z,yaw,pitch` it is the tool for A/B and regression shots. It leaves recent scenes and editor
-  prefs untouched.
+  prefs untouched. In the `Path Tracing` view it waits for the sample budget instead (`--spp N` sets it).
+- `--camera-path file.json` plays a keyframed camera path (see `scenes/paths/`) once things settle, logs average
+  per-pass GPU times and exits; `--capture-frames N` saves every Nth frame to `Saved/Captures/<path name>/`.
+  Automated runs ignore mouse and keyboard input.
 
 **Build notes:**
 
@@ -55,9 +58,9 @@ cmake --build build --config Debug
   SDK's `fxc` from `engine/ThirdParty.cmake` (not its `CompileShaders.cmd`).
 - **Shader layout:** `Common.hlsli` (view constants, samplers, view-space and noise helpers), `Scene/` (draw and
   material loading, GBuffer encoding), `Lighting/` (BRDF, clusters, shadows, IBL, AO application, contact
-  shadows, reflection probes, and `SurfaceLighting.hlsli`, the one lighting code shared by deferred, transparent
-  and probe captures), `PostProcess/` (display transforms and grading), `Sky/`, and `Passes/` (one entry-point
-  file per pass).
+  shadows, reflection probes, GGX sampling, DDGI sampling, and `SurfaceLighting.hlsli`, the one lighting code
+  shared by deferred, transparent, probe captures and ray hits), `RayTracing/` (ray queries, hit surfaces, hit lighting),
+  `PostProcess/` (display transforms and grading), `Sky/`, and `Passes/` (one entry-point file per pass).
 - **Shaders:** `AtmosDX12RuntimeFiles` copies `engine/shaders/` and the SDK's `dxcompiler.dll`/`dxil.dll` next to the
   exe on every build. Shaders compile at startup, so HLSL errors are startup exceptions. The editor compiles from
   `engine/shaders/` directly and **hot-reloads** on save (or Ctrl+Shift+R); a compile error is logged and the
@@ -93,7 +96,8 @@ app/ → editor/ (EditorApp, panels, ImGui) → runtime/ (AssetManager, RenderSc
   - Colors come from `EditorTheme` tokens (`GetThemeColors()`), never literals; icons from `style/Icons.h`;
     property rows from `PropertyGrid` (reset arrows, units, tooltips).
   - A new view mode is one entry in `editor/ViewModes.cpp`; a new render setting is a `RenderSettings` field,
-    its serializer key, and a row in `RenderSettingsPanel`.
+    one line in `VisitRenderSettings` (`SceneSerializer.cpp`), and a row plus its reset member in
+    `RenderSettingsPanel`.
   - Editor state lives in `Saved/Editor/` (git-ignored): `Layout.ini` and `EditorPrefs.json`.
 - **Assets at runtime:** request with `AssetManager::LoadModel` (async). Call `AssetManager::Update()` once per frame
   on the main thread. `GetModel()` returns nullptr until the model is ready. GPU resources are created only on the
@@ -115,7 +119,8 @@ constants. Mesh vertices are pulled from `ByteAddressBuffer`s; there are no inpu
   The designated-initializer fields must stay in declaration order.
 - **Interface:** `AddToGraph(RenderGraph&, inputs..., RGTexture handles...) const` adds one graph pass.
 - **Setup lambda:** only declares accesses (`ReadTexture`, `WriteColor(LoadOp)`, `WriteDepth(LoadOp, slice)`,
-  `ReadDepth`, `ReadWriteTexture(mip)`, `ReadBuffer`, `ReadWriteBuffer`).
+  `ReadDepth`, `ReadWriteTexture(mip)`, `ReadBuffer`, `ReadWriteBuffer`, and for acceleration structures
+  `BuildAccelerationStructure`/`ReadAccelerationStructure`, which never transition).
 - **Execute lambda:** only records commands (`SetPipeline`, root constants, draws). It captures handles and data by
   value, and `this` for the PSO.
 - **Never bind targets, transition, or clear inside a pass**; the graph does that from the declarations.
@@ -125,6 +130,9 @@ constants. Mesh vertices are pulled from `ByteAddressBuffer`s; there are no inpu
 - **Where passes go:** `SceneRenderer` owns the passes and the frame's pass order; `Renderer` only runs the frame
   loop.
 - **Mirrored structs:** root-constant/CBV structs live in the pass `.cpp`, with a `// Mirrors ...` twin in the HLSL.
+- **Ray-tracing passes:** take `RayTracingInputs`, call `DeclareRayTracingReads`, and put `RayTracingSceneIndices`
+  first in their root constants (docs/ray-tracing.md, "Adding a ray-traced effect"). They exist only when
+  `GraphicsDevice::SupportsRayTracing()`; every RT effect needs a raster fallback.
 - **Mesh passes:** set a pipeline per `DrawBucket`, then call `GpuScene::RecordDraws(commands, drawList, bucket,
   viewBufferIndex, viewIndex)` with a `DrawList` culled for that view. Masked buckets alpha-test only in the depth
   prepass; later passes use `EQUAL` depth.
@@ -156,7 +164,8 @@ constants. Mesh vertices are pulled from `ByteAddressBuffer`s; there are no inpu
   output; post passes after TAA run at the output size.
 - **Matrices:** row-major with row vectors on CPU and GPU (DXC `-Zpr`, `mul(v, M)`).
 - **Mirrored types:** `ShaderInterop.h` (`ViewConstants`, `ViewFlags`, `ViewData`)/`Common.hlsli` +
-  `Scene/ViewData.hlsli`, `GpuScene.h` (`DrawData` with `previousWorld`) + `Material.h`/`Scene/SceneData.hlsli`,
+  `Scene/ViewData.hlsli`, `GpuScene.h` (`DrawData` with `previousWorld`) + `Material.h`/`Scene/SceneTypes.hlsli`,
+  `GpuScene.h`'s `RayGeometryData` and `RayTracingScene.h`'s `RayTracingSceneIndices`/`RayTracing/RayTracing.hlsli`,
   `lighting/LightingTypes.h` (`LightingConstants`, `LightingFlags`)/`Lighting/LightingCommon.hlsli`,
   `lighting/ReflectionProbes.h`'s `ReflectionProbeGpuData`/`Lighting/ReflectionProbes.hlsli`, `RenderSettings.h`'s
   `DebugView`, `ShadowFilter` and

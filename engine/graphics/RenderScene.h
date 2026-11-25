@@ -20,6 +20,7 @@ namespace atmos
         float sunAzimuthDegrees = 30.0f;
         float sunElevationDegrees = 26.1f;
         float sunIntensity = 1.0f;
+        float sunAngularDiameterDegrees = 0.53f;
 
         DirectX::XMFLOAT3 GetSunDirection() const
         {
@@ -62,6 +63,7 @@ namespace atmos
         float innerConeDegrees = 0.0f;
         float outerConeDegrees = 0.0f;
         bool castsShadows = false;
+        float sourceRadius = 0.0f;
     };
 
     // An axis-aligned box probe: captured at `position`, influencing (and parallax-correcting inside)
@@ -80,6 +82,7 @@ namespace atmos
     struct ViewportOverlays
     {
         bool wireframe = false;
+        bool giProbes = false;  // DDGI probes as spheres shaded by their irradiance
         std::vector<uint32_t> selectedEntities;  // sorted; outlined
         DirectX::XMFLOAT4 outlineColor{ 1.0f, 0.55f, 0.1f, 1.0f };
     };

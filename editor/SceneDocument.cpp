@@ -11,6 +11,25 @@
 
 namespace atmos::editor
 {
+    LightComponent MakeDefaultLight(LightType type)
+    {
+        if (type == LightType::Spot)
+            return { .type = LightType::Spot, .intensity = 40.0f, .range = 12.0f, .castsShadows = true };
+
+        return { .intensity = 10.0f, .range = 8.0f };
+    }
+
+    const IconGlyph& GetEntityIcon(const Entity& entity)
+    {
+        if (entity.light)
+            return entity.light->type == LightType::Spot ? Icon::SpotLight : Icon::PointLight;
+
+        if (entity.reflectionProbe && !entity.model)
+            return Icon::ReflectionProbe;
+
+        return entity.model ? Icon::Model : Icon::Entity;
+    }
+
     SceneDocument::SceneDocument(AssetManager& assets) : assets_(assets)
     {
         ResetHistory();
@@ -132,7 +151,7 @@ namespace atmos::editor
     {
         const EntityId id = CreateEntity("Point Light");
         scene_.GetEntity(id).transform.position = position;
-        scene_.GetEntity(id).light = LightComponent{ .intensity = 10.0f, .range = 8.0f };
+        scene_.GetEntity(id).light = MakeDefaultLight(LightType::Point);
         return id;
     }
 
@@ -142,7 +161,7 @@ namespace atmos::editor
         Entity& entity = scene_.GetEntity(id);
         entity.transform.position = position;
         entity.transform.rotationDegrees = { 90.0f, 0.0f, 0.0f };  // pointing down
-        entity.light = LightComponent{ .type = LightType::Spot, .intensity = 40.0f, .range = 12.0f, .castsShadows = true };
+        entity.light = MakeDefaultLight(LightType::Spot);
         return id;
     }
 

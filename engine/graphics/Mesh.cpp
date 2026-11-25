@@ -3,12 +3,15 @@
 #include "core/Assert.h"
 #include "core/StringUtils.h"
 
+#include <atomic>
 #include <cfloat>
 
 namespace atmos
 {
     namespace
     {
+        std::atomic<uint64_t> nextMeshId{ 1 };
+
         template <typename T>
         Buffer CreateStaticBuffer(GraphicsDevice& device, UploadQueue& uploadQueue, const std::vector<T>& data,
                                   const std::wstring& name)
@@ -22,7 +25,7 @@ namespace atmos
     }
 
     Mesh::Mesh(GraphicsDevice& device, UploadQueue& uploadQueue, const MeshData& data)
-        : submeshes_(data.submeshes), name_(data.name)
+        : submeshes_(data.submeshes), name_(data.name), id_(nextMeshId++)
     {
         ATMOS_ASSERT(!data.positions.empty() && !data.indices.empty(), "Mesh has no geometry");
         ATMOS_ASSERT(data.positions.size() == data.attributes.size(), "Every vertex needs attributes");

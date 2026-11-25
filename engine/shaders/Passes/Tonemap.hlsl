@@ -1,8 +1,7 @@
 #include "PostProcess/ColorGrading.hlsli"
 
-// The last HDR step: bloom, exposure, white balance, grading and the display transform, then sRGB
-// encoding with dither. The input may be smaller than the output (screen percentage without TAA), so
-// it is sampled bilinearly.
+// Bloom, exposure, white balance, grading and display transform, then dithered sRGB. The input may
+// be smaller than the output (no TAA), so it is sampled bilinearly.
 
 // Mirrors TonemapConstants in postprocess/TonemapPass.cpp.
 struct TonemapConstants

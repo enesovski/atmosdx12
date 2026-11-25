@@ -10,6 +10,7 @@ namespace atmos::editor
             { "Direct Lighting", "Lighting", DebugView::DirectLighting },
             { "Indirect Lighting", "Lighting", DebugView::IndirectLighting },
             { "Reflections", "Lighting", DebugView::Reflections },
+            { "Global Illumination", "Lighting", DebugView::GlobalIllumination },
             { "Base Color", "Buffer Visualization", DebugView::BaseColor },
             { "World Normal", "Buffer Visualization", DebugView::Normals },
             { "Roughness", "Buffer Visualization", DebugView::Roughness },
@@ -19,6 +20,9 @@ namespace atmos::editor
             { "Shadow Cascades", "Lighting Debug", DebugView::ShadowCascades },
             { "Light Complexity", "Lighting Debug", DebugView::LightComplexity },
             { "Exposure", "Post Processing", DebugView::Exposure },
+            { "Path Tracing", "Ray Tracing", DebugView::PathTracing },
+            { "Ray-Traced Shadows", "Ray Tracing", DebugView::RayTracedShadows },
+            { "Ray Tracing Instances", "Ray Tracing", DebugView::RayTracingInstances },
         };
     }
 

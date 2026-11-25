@@ -89,9 +89,8 @@ namespace atmos
             return result;
         }
 
-        // MikkTSpace tangents (what Blender, Substance and Unreal bake normal maps against), for
-        // primitives that ship without them. Shared vertices keep the last face's result, which agrees
-        // whenever the file already splits vertices at UV and normal seams.
+        // MikkTSpace tangents (the bakers' standard) for primitives without them. Shared vertices keep
+        // the last face's result, which is exact when the file splits vertices at seams.
         struct TangentContext
         {
             MeshData* mesh;

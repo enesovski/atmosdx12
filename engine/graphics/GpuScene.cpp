@@ -44,9 +44,12 @@ namespace atmos
     }
 
     GpuScene::GpuScene(GraphicsDevice& device)
-        : drawData_(device, MaxDraws, L"Draw Data"), materials_(device, MaxMaterials, L"Material Data")
+        : drawData_(device, MaxDraws, L"Draw Data"),
+          materials_(device, MaxMaterials, L"Material Data"),
+          geometry_(device, MaxDraws, L"Ray Geometry Data")
     {
         draws_.reserve(MaxDraws);
+        geometryFlags_.reserve(MaxDraws);
     }
 
     void GpuScene::Update(uint32_t frameIndex, const RenderScene& scene, bool resetHistory)
@@ -54,6 +57,8 @@ namespace atmos
         frameIndex_ = frameIndex;
         stats_ = { .instances = static_cast<uint32_t>(scene.meshInstances.size()) };
         draws_.clear();
+        geometryFlags_.clear();
+        rayInstances_.clear();
         materialSlots_.clear();
 
         std::swap(previousWorlds_, currentWorlds_);
@@ -63,6 +68,7 @@ namespace atmos
             previousWorlds_.clear();
 
         DrawData* drawData = drawData_.GetMappedData(frameIndex);
+        RayGeometryData* geometry = geometry_.GetMappedData(frameIndex);
         uint32_t lastEntity = NoEntity;
         uint32_t instanceInEntity = 0;
 
@@ -82,6 +88,7 @@ namespace atmos
             const XMFLOAT4X4& previousWorld = previous != previousWorlds_.end() ? previous->second : instance.world;
 
             const std::span<const Submesh> submeshes = instance.mesh->GetSubmeshes();
+            const uint32_t firstDraw = static_cast<uint32_t>(draws_.size());
 
             for (uint32_t s = 0; s < submeshes.size(); ++s)
             {
@@ -97,10 +104,37 @@ namespace atmos
                 const Material& material = *instance.materials[submeshes[s].materialIndex];
                 drawData[draws_.size()] = { instance.world, normalMatrix, previousWorld, GetMaterialSlot(material), {} };
 
+                const uint32_t flags = (material.data.alphaMode == AlphaMode::Mask ? RayGeometryFlags::Masked : 0u) |
+                                       (material.data.alphaMode == AlphaMode::Blend ? RayGeometryFlags::Transparent : 0u) |
+                                       (material.data.doubleSided ? RayGeometryFlags::DoubleSided : 0u);
+                geometry[draws_.size()] = { instance.mesh->GetPositionBuffer().GetSrvIndex(),
+                                            instance.mesh->GetAttributeBuffer().GetSrvIndex(),
+                                            instance.mesh->GetIndexBuffer().GetSrvIndex(), submeshes[s].indexOffset, flags, {} };
+                geometryFlags_.push_back(flags);
+
                 DrawRecord& record =
                     draws_.emplace_back(DrawRecord{ instance.mesh, s, GetBucket(material.data), instance.entity, {} });
                 instance.mesh->GetSubmeshBounds(s).Transform(record.worldBounds, world);
             }
+
+            if (draws_.size() - firstDraw == submeshes.size())
+                rayInstances_.push_back({ instance.mesh, firstDraw, instance.world });
+        }
+
+        sceneBounds_ = DirectX::BoundingBox({}, { 0.0f, 0.0f, 0.0f });
+        bool hasBounds = false;
+
+        for (const DrawRecord& draw : draws_)
+        {
+            if (draw.bucket == DrawBucket::Transparent)
+                continue;
+
+            if (hasBounds)
+                DirectX::BoundingBox::CreateMerged(sceneBounds_, sceneBounds_, draw.worldBounds);
+            else
+                sceneBounds_ = draw.worldBounds;
+
+            hasBounds = true;
         }
 
         stats_.draws = static_cast<uint32_t>(draws_.size());

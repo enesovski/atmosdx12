@@ -1,9 +1,8 @@
 #include "Common.hlsli"
 #include "Scene/GBuffer.hlsli"
 
-// Ground-truth ambient occlusion (Jimenez et al. 2016, "Practical Real-Time Strategies for Accurate
-// Indirect Occlusion"), with the horizon integration and bent normals of Intel's XeGTAO.
-// Half resolution: half-resolution pixel i samples the full-resolution pixel 2i.
+// GTAO (Jimenez 2016) with XeGTAO's integration and bent normals, at half resolution (pixel i
+// samples full-resolution pixel 2i).
 //   CSMain      per pixel: slices through the view vector; in each, find the highest horizon on both
 //               sides within the radius, then integrate cosine-weighted visibility between them
 //   CSDenoise   4x4 depth-aware box blur (the noise pattern repeats every 4 pixels)

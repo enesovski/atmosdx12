@@ -16,7 +16,7 @@ float3 MultiBounceAO(float visibility, float3 albedo)
 }
 
 // Overlap of two cones as a fraction of the smaller one, from their half-angles and the angle between
-// their axes (Oat & Sander 2007, smoothstep approximation as in Unreal).
+// their axes (Oat & Sander 2007, smoothstep approximation).
 float ApproximateConeConeIntersection(float halfAngle0, float halfAngle1, float angleBetween)
 {
     float angleDifference = abs(halfAngle0 - halfAngle1);
@@ -24,9 +24,8 @@ float ApproximateConeConeIntersection(float halfAngle0, float halfAngle1, float 
     return smoothstep(0.0, 1.0, 1.0 - saturate((angleBetween - angleDifference) / range));
 }
 
-// Specular occlusion from the visibility cone (GTSO, Jimenez et al. 2016): a cone around the bent
-// normal whose cosine-weighted solid angle matches the AO (ao = sin^2 of its half-angle), intersected
-// with a cone fitted to the GGX lobe around the reflection vector.
+// GTSO (Jimenez 2016): the bent-normal visibility cone (ao = sin^2 of its half-angle) intersected
+// with a cone fitted to the GGX lobe.
 float ComputeSpecularOcclusion(float ambientOcclusion, float3 bentNormal, float3 reflection, float roughness)
 {
     float cosVisibility = sqrt(saturate(1.0 - ambientOcclusion));

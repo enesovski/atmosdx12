@@ -49,6 +49,12 @@ namespace atmos
 
                 if (screenSpace.reflections.IsValid())
                     builder.ReadTexture(screenSpace.reflections);
+
+                if (screenSpace.shadowMask.IsValid())
+                    builder.ReadTexture(screenSpace.shadowMask);
+
+                if (screenSpace.globalIllumination.IsValid())
+                    builder.ReadTexture(screenSpace.globalIllumination);
             },
             [this, constants, lighting, screenSpace, depth, gbuffer, sceneColor, width, height](RGContext& context) {
                 LightingConstants resolved = ResolveLightingConstants(context, lighting, constants);
@@ -58,6 +64,12 @@ namespace atmos
 
                 if (screenSpace.reflections.IsValid())
                     resolved.reflectionIndex = context.GetTexture(screenSpace.reflections).GetSrvIndex();
+
+                if (screenSpace.shadowMask.IsValid())
+                    resolved.rtShadowMaskIndex = context.GetTexture(screenSpace.shadowMask).GetSrvIndex();
+
+                if (screenSpace.globalIllumination.IsValid())
+                    resolved.ssgiIndex = context.GetTexture(screenSpace.globalIllumination).GetSrvIndex();
 
                 CommandContext& commands = context.commands;
                 commands.SetPipeline(pipeline_);

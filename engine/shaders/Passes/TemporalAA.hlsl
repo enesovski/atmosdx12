@@ -1,8 +1,6 @@
 #include "Common.hlsli"
 
-// Temporal anti-aliasing with upsampling (Karis 2014, "High Quality Temporal Supersampling";
-// Unreal's TAAU). Every frame renders with a different sub-pixel jitter; this pass accumulates those
-// samples into a history at the output resolution:
+// TAA with upsampling (Karis 2014): accumulates jittered frames into an output-resolution history.
 //   1. reconstruct the current frame at the output pixel from a 3x3 neighborhood of jittered samples
 //   2. reproject the history with the motion of the closest surface in that neighborhood
 //   3. clip the history to the neighborhood's color range (in YCoCg) so stale colors cannot ghost

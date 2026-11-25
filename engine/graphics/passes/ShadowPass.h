@@ -10,9 +10,8 @@ namespace atmos
 {
     struct ShadowView;
 
-    // Renders shadow depth: one graph pass per sun cascade (array slice) and one pass for all
-    // shadow-atlas tiles of local lights. Cascades disable depth clip so casters behind the
-    // near plane are pancaked onto it instead of being lost.
+    // Shadow depth: one pass per sun cascade and one for all atlas tiles. Cascades disable depth
+    // clip so casters behind the near plane are pancaked onto it.
     class ShadowPass
     {
     public:

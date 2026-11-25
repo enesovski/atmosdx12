@@ -18,6 +18,13 @@ namespace atmos
 
         if (resources.reflectionProbes.probeCount > 0)
             builder.ReadTexture(resources.reflectionProbes.cubeArray);
+
+        if (resources.ddgi.IsValid())
+        {
+            builder.ReadTexture(resources.ddgi.irradiance);
+            builder.ReadTexture(resources.ddgi.distance);
+            builder.ReadBuffer(resources.ddgi.probeData);
+        }
     }
 
     LightingConstants ResolveLightingConstants(const RGContext& context, const LightingResources& resources,
@@ -51,6 +58,17 @@ namespace atmos
             constants.probeBufferIndex = NoResource;
             constants.probeCubeArrayIndex = NoResource;
             constants.probeCount = 0;
+        }
+
+        if (resources.ddgi.IsValid() && constants.ddgiEnabled)
+        {
+            constants.ddgiIrradianceIndex = context.GetTexture(resources.ddgi.irradiance).GetSrvIndex();
+            constants.ddgiDistanceIndex = context.GetTexture(resources.ddgi.distance).GetSrvIndex();
+            constants.ddgiProbeDataIndex = context.GetBuffer(resources.ddgi.probeData).GetSrvIndex();
+        }
+        else
+        {
+            constants.ddgiEnabled = 0;
         }
 
         return constants;

@@ -154,6 +154,18 @@ namespace atmos
 
         if (SUCCEEDED(adapter_->GetDesc1(&desc)))
             adapterName_ = desc.Description;
+
+        D3D12_FEATURE_DATA_D3D12_OPTIONS5 options5{};
+        const bool hasTier11 =
+            SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options5, sizeof(options5))) &&
+            options5.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1;
+
+        if (!hasTier11)
+            log::Info("Ray tracing unavailable (needs DXR 1.1); ray-traced effects fall back to raster");
+        else if (options.disableRayTracing)
+            log::Info("Ray tracing disabled by option");
+        else if (SUCCEEDED(device_.As(&device5_)))
+            log::Info("Ray tracing: DXR 1.1");
     }
 
     VideoMemoryInfo GraphicsDevice::QueryVideoMemory() const

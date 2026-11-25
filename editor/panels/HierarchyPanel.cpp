@@ -18,17 +18,6 @@ namespace atmos::editor
         constexpr const char* EntityPayload = "ATMOS_ENTITY";
         constexpr const char* ModelPayload = "ATMOS_MODEL_PATH";
 
-        const IconGlyph& GetEntityIcon(const Entity& entity)
-        {
-            if (entity.light)
-                return entity.light->type == LightType::Spot ? Icon::SpotLight : Icon::PointLight;
-
-            if (entity.reflectionProbe && !entity.model)
-                return Icon::ReflectionProbe;
-
-            return entity.model ? Icon::Model : Icon::Entity;
-        }
-
         bool ContainsIgnoreCase(const std::string& text, const char* pattern)
         {
             const std::string_view needle(pattern);
@@ -114,7 +103,7 @@ namespace atmos::editor
     void HierarchyPanel::DrawEnvironmentRow(EditorContext& context)
     {
         EditorSelection& selection = context.document.GetSelection();
-        const std::string label = std::string(Icon::Sun) + "  Sky & Sun";
+        const std::string label = widgets::IconLabel(Icon::Sun, "Sky & Sun");
 
         if (ImGui::Selectable(label.c_str(), selection.IsEnvironmentSelected(), ImGuiSelectableFlags_SpanAllColumns))
             selection.SelectEnvironment();
@@ -207,7 +196,7 @@ namespace atmos::editor
             ImGui::PopStyleColor();
         }
 
-        // Active toggle on the right edge, like Unreal's outliner eye.
+        // Active toggle on the right edge.
         ImGui::SameLine(eyeX);
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
         ImGui::PushStyleColor(ImGuiCol_Text, entity.active ? colors.textDim : ImVec4(colors.textDim.x, colors.textDim.y,
@@ -304,7 +293,7 @@ namespace atmos::editor
     {
         EditorSelection& selection = context.document.GetSelection();
 
-        // Right-clicking an unselected row acts on that row alone (Unity behavior).
+        // Right-clicking an unselected row acts on that row alone.
         if (!selection.IsSelected(id))
             selection.Select(id);
 
@@ -353,21 +342,21 @@ namespace atmos::editor
             });
         };
 
-        if (ImGui::MenuItem((std::string(Icon::Entity) + "  Empty").c_str()))
+        if (ImGui::MenuItem(widgets::IconLabel(Icon::Entity, "Empty").c_str()))
             create([](EditorContext& c) { return c.document.CreateEntity("Entity"); });
 
-        if (ImGui::MenuItem((std::string(Icon::PointLight) + "  Point Light").c_str()))
+        if (ImGui::MenuItem(widgets::IconLabel(Icon::PointLight, "Point Light").c_str()))
             create([position](EditorContext& c) { return c.document.CreatePointLight(position); });
 
-        if (ImGui::MenuItem((std::string(Icon::SpotLight) + "  Spot Light").c_str()))
+        if (ImGui::MenuItem(widgets::IconLabel(Icon::SpotLight, "Spot Light").c_str()))
             create([position](EditorContext& c) { return c.document.CreateSpotLight(position); });
 
-        if (ImGui::MenuItem((std::string(Icon::ReflectionProbe) + "  Reflection Probe").c_str()))
+        if (ImGui::MenuItem(widgets::IconLabel(Icon::ReflectionProbe, "Reflection Probe").c_str()))
             create([position](EditorContext& c) { return c.document.CreateReflectionProbe(position); });
 
         ImGui::Separator();
 
-        if (ImGui::MenuItem((std::string(Icon::Model) + "  Model from File...").c_str()))
+        if (ImGui::MenuItem(widgets::IconLabel(Icon::Model, "Model from File...").c_str()))
         {
             if (const auto path = ShowOpenDialog(GetActiveWindow(), FileKind::Model, context.paths.assets))
                 create([path = *path, position](EditorContext& c) { return c.document.AddModel(path, position); });

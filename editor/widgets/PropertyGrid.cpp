@@ -160,7 +160,7 @@ namespace atmos::editor
             ImGui::SetNextItemWidth(fieldWidth);
             changed |= ImGui::DragFloat("##axis", &components[axis], speed, 0.0f, 0.0f, format);
 
-            // Unreal-style colored strip on the left edge of each field.
+            // Colored strip on the left edge of each field.
             const ImVec2 min = ImGui::GetItemRectMin();
             const ImVec2 max = ImGui::GetItemRectMax();
             ImGui::GetWindowDrawList()->AddRectFilled(min, ImVec2(min.x + 3.0f, max.y), ToU32(axisColors[axis]),

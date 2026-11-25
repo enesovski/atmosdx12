@@ -36,9 +36,17 @@ namespace atmos::editor::widgets
         return pressed;
     }
 
+    std::string IconLabel(const IconGlyph& icon, std::string_view text)
+    {
+        std::string label(icon.utf8);
+        label += "  ";
+        label += text;
+        return label;
+    }
+
     void DropdownButton(const char* label, const IconGlyph& icon, const char* popupId, const char* tooltip)
     {
-        const std::string text = std::string(icon) + "  " + label + "  " + std::string(Icon::ChevronDown);
+        const std::string text = IconLabel(icon, label) + "  " + Icon::ChevronDown.utf8;
 
         if (ImGui::Button(text.c_str()))
             ImGui::OpenPopup(popupId);
@@ -130,7 +138,7 @@ namespace atmos::editor::widgets
     {
         const ThemeColors& colors = GetThemeColors();
         const float clearWidth = buffer[0] ? ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x : 0.0f;
-        const std::string hintText = std::string(Icon::Search) + "  " + hint;
+        const std::string hintText = IconLabel(Icon::Search, hint);
 
         ImGui::PushID(id);
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - clearWidth);

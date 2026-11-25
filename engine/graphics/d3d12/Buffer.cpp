@@ -15,9 +15,10 @@ namespace atmos
                      "Upload buffers cannot be UAVs");
 
         const bool isUpload = desc.memory == BufferMemory::Upload;
+        const bool isReadback = desc.memory == BufferMemory::Readback;
 
         D3D12_HEAP_PROPERTIES heapProperties{};
-        heapProperties.Type = isUpload ? D3D12_HEAP_TYPE_UPLOAD : D3D12_HEAP_TYPE_DEFAULT;
+        heapProperties.Type = isUpload ? D3D12_HEAP_TYPE_UPLOAD : isReadback ? D3D12_HEAP_TYPE_READBACK : D3D12_HEAP_TYPE_DEFAULT;
 
         D3D12_RESOURCE_DESC resourceDesc{};
         resourceDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
@@ -28,11 +29,16 @@ namespace atmos
         resourceDesc.SampleDesc.Count = 1;
         resourceDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
 
-        if (HasUsage(desc.usage, BufferUsage::UnorderedAccess))
+        const bool isAccelerationStructure = HasUsage(desc.usage, BufferUsage::AccelerationStructure);
+
+        if (HasUsage(desc.usage, BufferUsage::UnorderedAccess) || isAccelerationStructure)
             resourceDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
 
-        const D3D12_RESOURCE_STATES initialState = isUpload ? D3D12_RESOURCE_STATE_GENERIC_READ
-                                                            : D3D12_RESOURCE_STATE_COMMON;
+        // Acceleration structures are created in their own state and never leave it.
+        const D3D12_RESOURCE_STATES initialState = isUpload                  ? D3D12_RESOURCE_STATE_GENERIC_READ
+                                                   : isReadback              ? D3D12_RESOURCE_STATE_COPY_DEST
+                                                   : isAccelerationStructure ? D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE
+                                                                             : D3D12_RESOURCE_STATE_COMMON;
 
         state_ = initialState;
 
@@ -42,11 +48,11 @@ namespace atmos
                       "Failed to create buffer");
         SetDebugName(resource_.Get(), desc.debugName);
 
-        if (isUpload)
+        if (isUpload || isReadback)
         {
             const D3D12_RANGE noRead{ 0, 0 };
             void* mapped = nullptr;
-            ThrowIfFailed(resource_->Map(0, &noRead, &mapped), "Failed to map upload buffer");
+            ThrowIfFailed(resource_->Map(0, isUpload ? &noRead : nullptr, &mapped), "Failed to map buffer");
             mappedData_ = static_cast<std::byte*>(mapped);
         }
 
@@ -95,7 +101,7 @@ namespace atmos
 
     std::byte* Buffer::GetMappedData() const
     {
-        ATMOS_ASSERT(mappedData_, "Only upload buffers are mapped");
+        ATMOS_ASSERT(mappedData_, "Only upload and readback buffers are mapped");
         return mappedData_;
     }
 
@@ -104,6 +110,18 @@ namespace atmos
         ID3D12Device* device = device_->GetNativeDevice();
         const bool isRaw = desc_.stride == 0;
         const UINT elementCount = static_cast<UINT>(isRaw ? desc_.size / 4 : desc_.size / desc_.stride);
+
+        if (HasUsage(desc_.usage, BufferUsage::AccelerationStructure))
+        {
+            D3D12_SHADER_RESOURCE_VIEW_DESC viewDesc{};
+            viewDesc.ViewDimension = D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE;
+            viewDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            viewDesc.RaytracingAccelerationStructure.Location = resource_->GetGPUVirtualAddress();
+
+            srv_ = device_->GetShaderResourceHeap().Allocate();
+            device->CreateShaderResourceView(nullptr, &viewDesc, srv_.cpu);
+            return;
+        }
 
         if (HasUsage(desc_.usage, BufferUsage::ShaderResource))
         {
