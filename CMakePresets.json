@@ -1,0 +1,25 @@
+{
+    "version": 6,
+    "configurePresets": [
+        {
+            "name": "default",
+            "displayName": "Newest Visual Studio, x64",
+            "architecture": "x64",
+            "binaryDir": "${sourceDir}/build"
+        }
+    ],
+    "buildPresets": [
+        {
+            "name": "release",
+            "displayName": "Release (optimized, no console window)",
+            "configurePreset": "default",
+            "configuration": "Release"
+        },
+        {
+            "name": "debug",
+            "displayName": "Debug (D3D12 debug layer, unoptimized shaders)",
+            "configurePreset": "default",
+            "configuration": "Debug"
+        }
+    ]
+}

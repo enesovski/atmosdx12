@@ -4,24 +4,34 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-AtmosDX12 is a C++20 / Direct3D 12 / HLSL (SM 6.6) render engine in development, aiming for the scope of Unity's or
-Unreal's rendering layer. `engine/` builds the `AtmosEngine` static library, `editor/` builds the `AtmosEditor`
-library (a docked ImGui editor like Unity's or Unreal's), and `app/` builds the `AtmosDX12` executable that runs it.
+AtmosDX12 (version 1.0.0, set in the root `CMakeLists.txt`) is a C++20 / Direct3D 12 / HLSL (SM 6.6) render
+engine aiming for the scope of Unity's or Unreal's rendering layer. `engine/` builds the `AtmosEngine` static
+library, `editor/` builds the `AtmosEditor` library (a docked ImGui editor like Unity's or Unreal's), and `app/`
+builds the `AtmosDX12` executable that runs it.
 
-**ROADMAP.md is the plan of record.** Phases 0-8 are done; Phase 9 (atmosphere and volumetrics) is next. The focus is rendering quality on static scenes (Sponza): reflections, GI and ray
-tracing. Animation, particles and terrain are out of scope. Each phase's
-decisions are recorded in `docs/phase-N-plan.md`. Follow
-the roadmap's order and its "done when" criteria, and say so when a task conflicts with it. ARCHITECTURE.md
-describes the current structure and records each design decision with its alternatives. Keep both in sync when the
-architecture changes.
+**Repository layout:** `app/`, `editor/`, `engine/` (code), `scenes/` (tracked scenes and `paths/` camera paths),
+`docs/` (`roadmap.md`, `architecture.md`, `ray-tracing.md`, `phases/phase-N.md`, `images/` for the README),
+`assets/` (git-ignored glTF samples), `Saved/` (git-ignored editor state, logs, screenshots, captures).
+
+**docs/roadmap.md is the plan of record.** Phases 0-8 are done; Phase 9 (atmosphere and volumetrics) is next. The
+focus is rendering quality on static scenes (Sponza): reflections, GI and ray tracing. Animation, particles and
+terrain are out of scope. Each phase's decisions are recorded in `docs/phases/phase-N.md`. Follow the roadmap's
+order and its "done when" criteria, and say so when a task conflicts with it. docs/architecture.md describes the
+current structure and records each design decision with its alternatives. Keep both in sync when the architecture
+changes.
 
 ## Build and run
 
 ```bash
-cmake -S . -B build -A x64
-cmake --build build --config Debug
-./build/app/Debug/AtmosDX12.exe
+cmake --preset default
+cmake --build --preset release        # or: --preset debug
+./build/bin/Release/AtmosDX12.exe
 ```
+
+Executables, their shaders and the DXC DLLs land in `build/bin/<config>/`. Release is a windowed program (no
+console; `/SUBSYSTEM:WINDOWS` with `main` as entry); Debug keeps the console. Every run writes
+`Saved/Logs/AtmosDX12.log`, and fatal errors also show a message box. Judge image quality in Release: Debug's debug
+layer and unoptimized shaders run about 4x slower, which makes every temporal effect look worse.
 
 **Command-line options:**
 
@@ -45,7 +55,7 @@ cmake --build build --config Debug
 
 **Build notes:**
 
-- `--config Release` gives optimized builds. Debug enables the D3D12 debug layer and DRED, and compiles shaders with
+- Debug enables the D3D12 debug layer and DRED, and compiles shaders with
   `-Zi -Od`.
 - **No tests or CI.** Verify with a warning-free `/W4` build, then run the exe and check the console for `D3D12:`
   messages; debug-layer output is forwarded to the log every frame.
@@ -67,7 +77,8 @@ cmake --build build --config Debug
   previous shaders keep running. Without the editor, rebuild (to copy) and restart.
 - **Assets:** `assets/` is git-ignored; Sponza is expected at
   `assets/glTF-Sample-Assets/Models/Sponza/glTF/Sponza.gltf`. Scenes live in `scenes/` (tracked).
-- **Asset cache:** the first load cooks models (`.amodel`) and textures (`.dds`) into `<exe dir>/AssetCache/`.
+- **Asset cache:** the first load cooks models (`.amodel`) and textures (`.dds`) into `<exe dir>/AssetCache/`
+  (`build/bin/<config>/AssetCache/`).
   After changing a cooker, bump `FormatVersion` (`ModelCooker.cpp`) or `CookerVersion` (`TextureCooker.cpp`).
 
 ## Architecture

@@ -32,40 +32,6 @@ static const uint GeometryFlagMasked = 1u << 0;
 static const uint GeometryFlagTransparent = 1u << 1;
 static const uint GeometryFlagDoubleSided = 1u << 2;
 
-// --- Random numbers ---------------------------------------------------------------------
-
-// PCG hash (Jarzynski & Olano 2020): a good 32-bit hash for per-pixel seeds.
-uint PcgHash(uint value)
-{
-    uint state = value * 747796405u + 2891336453u;
-    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-    return (word >> 22u) ^ word;
-}
-
-struct RandomSequence
-{
-    uint state;
-};
-
-RandomSequence MakeRandom(uint2 pixel, uint frame, uint stream)
-{
-    RandomSequence random;
-    random.state = PcgHash(pixel.x ^ PcgHash(pixel.y ^ PcgHash(frame ^ PcgHash(stream))));
-    return random;
-}
-
-float NextRandom(inout RandomSequence random)
-{
-    random.state = PcgHash(random.state);
-    return (random.state >> 8) * (1.0 / 16777216.0);
-}
-
-float2 NextRandom2(inout RandomSequence random)
-{
-    float x = NextRandom(random);
-    return float2(x, NextRandom(random));
-}
-
 // --- Scene data ---------------------------------------------------------------------------
 
 DrawData LoadHitDraw(RayTracingSceneIndices scene, uint drawIndex)

@@ -12,7 +12,7 @@ namespace atmos::editor
         Darker,
     };
 
-    // Design tokens: every panel takes colors from here, never raw values (docs/phase-4-plan.md).
+    // Design tokens: every panel takes colors from here, never raw values (docs/phases/phase-4.md).
     struct ThemeColors
     {
         ImVec4 background;   // dock space, behind panels

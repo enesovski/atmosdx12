@@ -160,8 +160,9 @@ void CSTrace(uint3 id : SV_DispatchThreadID)
         return;
     }
 
-    float2 u = float2(InterleavedGradientNoise(pixel, Constants.frameIndex),
-                      InterleavedGradientNoise(pixel + float2(47.0, 17.0), Constants.frameIndex * 7 + 3));
+    // Never-repeating per-frame noise: a cyclic pattern would make the temporal filter pulse.
+    RandomSequence random = MakeRandom(pixel, Constants.frameIndex, 2);
+    float2 u = NextRandom2(random);
     float3 direction;
     float pdf;
 
@@ -421,8 +422,11 @@ void CSTemporal(uint3 id : SV_DispatchThreadID)
 
     mean /= 9.0;
     float4 sigma = sqrt(max(meanSquared / 9.0 - mean * mean, 0.0));
-    float4 boxMin = mean - 1.25 * sigma;
-    float4 boxMax = mean + 1.25 * sigma;
+    // Ray-traced input is noisier per pixel than SSR's, and a tight box would clip the accumulated
+    // history back to that noise every frame.
+    float clipScale = (Constants.flags & SsrFlagRayTraced) ? 3.0 : 1.25;
+    float4 boxMin = mean - clipScale * sigma;
+    float4 boxMax = mean + clipScale * sigma;
 
     Texture2D<float4> historyTexture = ResourceDescriptorHeap[Constants.historyIndex];
     float4 history = historyTexture.SampleLevel(LinearClamp, previousUv, 0);
@@ -431,6 +435,6 @@ void CSTemporal(uint3 id : SV_DispatchThreadID)
     history.rgb = YCoCgToRgb(history.rgb);
 
     float speed = length((uv - previousUv) * View.viewportSize);
-    float currentWeight = lerp(0.08, 0.25, saturate(speed / 16.0));
+    float currentWeight = lerp(0.04, 0.25, saturate(speed / 8.0));  // long history when still, short in motion
     output[id.xy] = max(lerp(history, current, currentWeight), 0.0);
 }

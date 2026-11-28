@@ -88,3 +88,6 @@ target_link_libraries(AtmosEditor
         comdlg32
         shell32
 )
+
+# The product version (project() in the root CMakeLists.txt), for the window title and Help > About.
+target_compile_definitions(AtmosEditor PUBLIC ATMOS_VERSION="${PROJECT_VERSION}")

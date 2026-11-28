@@ -85,7 +85,10 @@ float MinDdgiSpacing()
 // whether the surface is visible from it (Chebyshev test on the distance moments), so light does not
 // leak through walls. `view` points toward the eye (or ray origin) and biases the lookup off the
 // surface, which avoids self-shadowing from the probes' own depth.
-float3 SampleDdgiIrradiance(float3 position, float3 normal, float3 view)
+// `normal` picks the irradiance direction and may carry normal-map detail; the bias and the facing
+// weights use the smooth `geometricNormal`, because offsetting along a detailed normal moves the
+// lookup point by centimetres between neighbouring pixels and makes the visibility test sparkle.
+float3 SampleDdgiIrradiance(float3 position, float3 normal, float3 geometricNormal, float3 view)
 {
     Texture2DArray<float4> irradianceAtlas = ResourceDescriptorHeap[Lighting.ddgiIrradianceIndex];
     Texture2DArray<float2> distanceAtlas = ResourceDescriptorHeap[Lighting.ddgiDistanceIndex];
@@ -95,7 +98,7 @@ float3 SampleDdgiIrradiance(float3 position, float3 normal, float3 view)
     distanceAtlas.GetDimensions(distanceSize.x, distanceSize.y, distanceSize.z);
 
     float spacing = MinDdgiSpacing();
-    float3 biasedPosition = position + (normal * Lighting.ddgiNormalBias + view * Lighting.ddgiViewBias) * spacing;
+    float3 biasedPosition = position + (geometricNormal * Lighting.ddgiNormalBias + view * Lighting.ddgiViewBias) * spacing;
 
     float3 gridPosition = (biasedPosition - Lighting.ddgiOrigin) / Lighting.ddgiSpacing;
     int3 maxCoord = int3(Lighting.ddgiCounts) - 1;
@@ -120,7 +123,7 @@ float3 SampleDdgiIrradiance(float3 position, float3 normal, float3 view)
         float3 directionToProbe = normalize(toProbe + 1e-6);
 
         // Smooth backface test: probes behind the surface count less, but never zero (thin walls).
-        float wrap = (dot(directionToProbe, normal) + 1.0) * 0.5;
+        float wrap = (dot(directionToProbe, geometricNormal) + 1.0) * 0.5;
         float weight = wrap * wrap + 0.2;
 
         // Chebyshev visibility: is the (biased) point closer than what the probe sees in its direction?

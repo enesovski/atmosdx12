@@ -126,7 +126,7 @@ float3 ShadeProbeHit(HitSurface hit, float3 rayDirection)
     }
 
     // Lambert: radiance = albedo / PI * irradiance. The probes store irradiance / PI already.
-    float3 bounce = IsReset() ? 0.0 : SampleDdgiIrradiance(hit.position, hit.normal, -rayDirection);
+    float3 bounce = IsReset() ? 0.0 : SampleDdgiIrradiance(hit.position, hit.normal, hit.geometricNormal, -rayDirection);
     return hit.emissive + albedo * (light / PI + bounce);
 }
 

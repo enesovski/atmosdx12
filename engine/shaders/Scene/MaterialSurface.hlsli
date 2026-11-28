@@ -66,8 +66,8 @@ float3 GetShadingNormal(MeshVertex input, MaterialData material, bool isFrontFac
 // changes faster than a pixel can resolve, so sub-pixel highlights do not sparkle.
 float ApplySpecularAntiAliasing(float3 normal, float roughness)
 {
-    const float SigmaSquared = 0.25;  // screen-space filter variance
-    const float MaxKernel = 0.18;
+    const float SigmaSquared = 0.5;   // screen-space filter variance (fine metallic normal maps sparkle below this)
+    const float MaxKernel = 0.3;
 
     float3 dndu = ddx(normal);
     float3 dndv = ddy(normal);

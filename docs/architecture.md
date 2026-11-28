@@ -3,7 +3,8 @@
 ## Modules and dependencies
 
 ```text
-app/ (AtmosDX12.exe)            main: command line, DPI awareness, runs the EditorApp
+app/ (AtmosDX12.exe)            main: command line, DPI awareness, log file, runs the EditorApp
+                                (version 1.0.0; windowed in Release, console in Debug; built to build/bin/<config>)
    | links
 editor/ (AtmosEditor.lib)       the only code that uses ImGui (docking) and ImGuizmo
    EditorApp                    frame loop: input, camera, panels, undo commit, render
@@ -24,9 +25,9 @@ engine/ (AtmosEngine.lib)
    graphics/lighting/           LightSetup (lights, shadow views, cascades), SkyLight (IBL), ReflectionProbes,
                                 LightingTypes
    graphics/screenspace/        DepthPyramid (Hi-Z), AmbientOcclusion (GTAO), ScreenSpaceReflections
-   graphics/gi/                 DdgiVolume (DDGI probes, ray-traced; docs/phase-8-plan.md)
+   graphics/gi/                 DdgiVolume (DDGI probes, ray-traced; phases/phase-8.md)
    graphics/raytracing/         RayTracingScene (BLAS/TLAS), RayTracedShadows, RayTracedAmbientOcclusion,
-                                RayTracedReflections, RayTracingDenoiser, PathTracer (docs/ray-tracing.md)
+                                RayTracedReflections, RayTracingDenoiser, PathTracer (ray-tracing.md)
    graphics/rendergraph/        RenderGraph, TransientResourcePool
    graphics/passes/             DepthPrepass, ShadowPass, GBufferPass, LightClusteringPass, DeferredLightingPass,
                                 SkyPass, TransparentPass, TonemapPass, EditorOverlayPass
@@ -297,7 +298,7 @@ graph.AddPass(L"Sky",
   read-only, with no alpha test. Both use one `precise` transform. Sky sits at z = 0 with `GREATER_EQUAL`, so it only
   covers cleared depth.
 
-## Temporal and post-processing (`graphics/postprocess/`, docs/phase-5-plan.md)
+## Temporal and post-processing (`graphics/postprocess/`, phases/phase-5.md)
 
 - **Resolutions.** Everything up to the transparent pass renders at the *render* size (the output times
   `screenPercentage`); TAA resolves to the *output* size, and the post chain and editor overlays run there.
@@ -345,7 +346,7 @@ graph.AddPass(L"Sky",
   as 90-degree frusta). The shadowed lights nearest the camera get tiles first.
 - **IBL** (`SkyLight`). When the sun direction changes, the sky is captured into a 64x64 cube, projected to SH9
   (pre-convolved for diffuse) and GGX-prefiltered into a 128x128 cube with 6 mips. A split-sum BRDF LUT is built once.
-- **Screen-space lighting** (`graphics/screenspace/`, docs/phase-6-plan.md):
+- **Screen-space lighting** (`graphics/screenspace/`, phases/phase-6.md):
   - **Hi-Z** (`DepthPyramid`): RG32F closest/farthest depth, 8 mips on a 128-aligned size, so mips halve exactly.
   - **GTAO** (`AmbientOcclusion`): half resolution, 2 slices x 6 steps per side, world-space bent normal; 4x4
     denoise and temporal history; deferred lighting upsamples it bilaterally. Applied as `min(material AO, GTAO)`.
@@ -367,7 +368,7 @@ graph.AddPass(L"Sky",
   through. Lighting Only, Direct Lighting, Indirect Lighting and Reflections are lit and go through exposure and
   the display transform.
 
-## Ray tracing (`graphics/raytracing/`, `shaders/RayTracing/`, docs/ray-tracing.md)
+## Ray tracing (`graphics/raytracing/`, `shaders/RayTracing/`, ray-tracing.md)
 
 - **Optional.** `GraphicsDevice::SupportsRayTracing()` is true with DXR 1.1 (and without `--no-ray-tracing`). Only
   then does `SceneRenderer` create its `RayTracingPasses`; otherwise every effect runs its raster technique.
@@ -384,7 +385,7 @@ graph.AddPass(L"Sky",
 - **Path tracer:** the `Path Tracing` view mode replaces the raster frame up to post-processing and accumulates one
   path per pixel per frame until the scene, camera or settings change.
 
-## Global illumination (`graphics/gi/`, `Lighting/DDGI.hlsli`, docs/phase-8-plan.md)
+## Global illumination (`graphics/gi/`, `Lighting/DDGI.hlsli`, phases/phase-8.md)
 
 - **DDGI** (`DdgiVolume`, with ray tracing): a probe grid fitted to the scene's bounds. Every frame each probe
   traces rays (lit with last frame's probes, so bounces accumulate), and the results blend into octahedral

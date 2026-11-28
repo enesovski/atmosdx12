@@ -30,7 +30,9 @@ float3 EvaluateHitLighting(RayTracingSceneIndices scene, HitSurface hit, float3 
     for (uint i = 0; i < Lighting.lightCount; ++i)
         color += EvaluateLocalLight(surface, LoadLight(i), NoContactShadows(), 0.0);
 
-    IndirectLighting indirect = EvaluateIndirectLighting(surface, MakeIndirectInputs(surface));
+    IndirectInputs inputs = MakeIndirectInputs(surface);
+    inputs.geometricNormal = hit.geometricNormal;
+    IndirectLighting indirect = EvaluateIndirectLighting(surface, inputs);
     return color + indirect.diffuse + indirect.specular;
 }
 

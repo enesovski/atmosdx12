@@ -145,6 +145,7 @@ struct IndirectInputs
     bool hasScreenSpaceAO;
     float ambientOcclusion;    // GTAO visibility
     float3 bentNormal;         // world space, average unoccluded direction
+    float3 geometricNormal;    // without normal maps: offsets the DDGI lookup
     float3 ssrRadiance;
     float ssrConfidence;       // share of SSR rays that hit something on screen
     float3 ssgiRadiance;       // SSGI: average diffuse radiance of the rays that hit
@@ -157,6 +158,7 @@ IndirectInputs MakeIndirectInputs(Surface surface)
     inputs.hasScreenSpaceAO = false;
     inputs.ambientOcclusion = 1.0;
     inputs.bentNormal = surface.normal;
+    inputs.geometricNormal = surface.normal;
     inputs.ssrRadiance = 0.0;
     inputs.ssrConfidence = 0.0;
     inputs.ssgiRadiance = 0.0;
@@ -186,7 +188,7 @@ IndirectLighting EvaluateIndirectLighting(Surface surface, IndirectInputs inputs
     result.irradiance = 0.0;
 
     if (IsDdgiEnabled())
-        result.irradiance = SampleDdgiIrradiance(surface.position, inputs.bentNormal, surface.view);
+        result.irradiance = SampleDdgiIrradiance(surface.position, inputs.bentNormal, inputs.geometricNormal, surface.view);
     else if (Lighting.imageBasedLightingEnabled)
         result.irradiance = EvaluateIrradiance(inputs.bentNormal) * Lighting.ambientIntensity;
 

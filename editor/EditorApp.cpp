@@ -28,11 +28,14 @@
 #include <chrono>
 #include <format>
 
+#define ATMOS_WIDE_IMPL(text) L##text
+#define ATMOS_WIDE(text) ATMOS_WIDE_IMPL(text)
+
 namespace atmos::editor
 {
     namespace
     {
-        const WindowDesc MainWindow{ L"AtmosDX12 Editor", 1600, 900 };
+        const WindowDesc MainWindow{ L"AtmosDX12 " ATMOS_WIDE(ATMOS_VERSION), 1600, 900 };
         constexpr float ShaderWatchInterval = 0.5f;  // seconds between shader-folder scans
         constexpr uint32_t SettleFrames = 150;        // automation: frames for TAA, exposure and histories
         constexpr float CameraPathStep = 1.0f / 60.0f;  // fixed simulated frame time, so runs repeat
@@ -774,7 +777,7 @@ namespace atmos::editor
 
     void EditorApp::UpdateWindowTitle()
     {
-        std::wstring title = L"AtmosDX12 Editor - " + ToWide(document_->GetDisplayName());
+        std::wstring title = L"AtmosDX12 " ATMOS_WIDE(ATMOS_VERSION) L" - " + ToWide(document_->GetDisplayName());
 
         if (document_->IsDirty())
             title += L"*";

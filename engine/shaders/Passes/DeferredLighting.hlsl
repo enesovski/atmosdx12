@@ -84,9 +84,42 @@ float4 UpsampleAmbientOcclusion(Texture2D<float> depthTexture, uint2 pixel, floa
     return result;
 }
 
+// The face normal from the depth buffer: positions of the neighbours on the side whose depth is closer,
+// so silhouettes do not mix two surfaces. Falls back to the shading normal where it cannot tell.
+float3 ReconstructGeometricNormal(Texture2D<float> depthTexture, uint2 pixel, float3 position, float3 shadingNormal)
+{
+    int2 maxPixel = int2(View.viewportSize) - 1;
+    float3 neighbours[4];
+    float distances[4];
+    static const int2 offsets[4] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1) };
+
+    [unroll]
+    for (uint i = 0; i < 4; ++i)
+    {
+        int2 texel = clamp(int2(pixel) + offsets[i], 0, maxPixel);
+        float depth = depthTexture[texel];
+        neighbours[i] = ReconstructWorldPosition((texel + 0.5) * View.inverseViewportSize, depth);
+        distances[i] = depth > 0.0 ? abs(GetLinearDepth(depth) - GetViewDepth(position)) : 1e30;
+    }
+
+    float3 dx = distances[0] < distances[1] ? neighbours[0] - position : position - neighbours[1];
+    float3 dy = distances[2] < distances[3] ? neighbours[2] - position : position - neighbours[3];
+    float3 normal = cross(dy, dx);
+    float length2 = dot(normal, normal);
+
+    if (length2 < 1e-12)
+        return shadingNormal;
+
+    normal *= rsqrt(length2);
+    return dot(normal, shadingNormal) < 0.0 ? -normal : normal;
+}
+
 IndirectInputs LoadIndirectInputs(Surface surface, Texture2D<float> depthTexture, uint2 pixel, float linearDepth)
 {
     IndirectInputs inputs = MakeIndirectInputs(surface);
+
+    if (IsDdgiEnabled())
+        inputs.geometricNormal = ReconstructGeometricNormal(depthTexture, pixel, surface.position, surface.normal);
 
     if (Lighting.ambientOcclusionIndex != NoResource)
     {

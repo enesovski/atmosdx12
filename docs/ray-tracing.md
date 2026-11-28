@@ -1,7 +1,7 @@
 # Ray tracing in AtmosDX12
 
 This explains how ray tracing works in general, and then how the engine uses it (Phase 7). The decisions and
-measurements are in [phase-7-plan.md](phase-7-plan.md).
+measurements are in [phases/phase-7.md](phases/phase-7.md).
 
 ## Part 1: the theory
 
@@ -203,7 +203,7 @@ view), and every local light is tested (the cluster grid belongs to the camera).
 
 ### Global illumination (Phase 8)
 
-The DDGI probe volume (`graphics/gi/DdgiVolume`, [phase-8-plan.md](phase-8-plan.md)) is another user of the same
+The DDGI probe volume (`graphics/gi/DdgiVolume`, [phases/phase-8.md](phases/phase-8.md)) is another user of the same
 library: every probe traces rays with `TraceClosest`, shades hits with `LoadHitSurface`, and samples the previous
 frame's probes at each hit, so light bounces accumulate over frames. Hit lighting then reads the probes too, so
 ray-traced reflections show bounce light.

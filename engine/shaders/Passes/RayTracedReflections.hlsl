@@ -60,8 +60,9 @@ void CSTrace(uint3 id : SV_DispatchThreadID)
     float3 view = normalize(View.cameraPosition - position);
     float alpha = roughness * roughness;
 
-    float2 u = float2(InterleavedGradientNoise(pixel, Constants.frameIndex),
-                      InterleavedGradientNoise(pixel + float2(47.0, 17.0), Constants.frameIndex * 7 + 3));
+    // Never-repeating per-frame noise: a cyclic pattern would make the temporal filter pulse.
+    RandomSequence random = MakeRandom(pixel, Constants.frameIndex, 2);
+    float2 u = NextRandom2(random);
     u.x *= 1.0 - LobeTrim;
     float3 direction = SampleGgxReflection(normal, view, alpha, u);
 

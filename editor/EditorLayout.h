@@ -19,7 +19,7 @@ namespace atmos::editor
         inline constexpr const char* RenderGraph = "###Render Graph";
     }
 
-    // Rebuilds the dock tree of `dockspace` for a preset (docs/phase-4-plan.md, Default layout).
+    // Rebuilds the dock tree of `dockspace` for a preset (docs/phases/phase-4.md, Default layout).
     // A fresh node shows the tab of the first of its windows submitted that frame (EditorApp's panel order).
     void BuildLayout(ImGuiID dockspace, ImVec2 size, LayoutPreset preset);
 }

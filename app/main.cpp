@@ -1,13 +1,42 @@
 #include "EditorApp.h"
+#include "ProjectPaths.h"
 
 #include "core/Log.h"
+#include "core/StringUtils.h"
 
 #include <cstdlib>
+#include <fstream>
+#include <memory>
 #include <exception>
+#include <string>
 #include <string_view>
 
 namespace
 {
+    // Every log line also goes to Saved/Logs/AtmosDX12.log (rewritten each run): Release builds have no
+    // console window, so this is where startup messages and errors end up.
+    std::shared_ptr<std::ofstream> StartLogFile()
+    {
+        const std::filesystem::path directory = atmos::editor::ProjectPaths::Find().root / "Saved" / "Logs";
+        std::error_code error;
+        std::filesystem::create_directories(directory, error);
+
+        auto file = std::make_shared<std::ofstream>(directory / "AtmosDX12.log", std::ios::trunc);
+
+        if (*file)
+        {
+            atmos::log::AddSink([file](atmos::log::Level level, std::string_view message) {
+                const char* prefix = level == atmos::log::Level::Error     ? "[error] "
+                                     : level == atmos::log::Level::Warning ? "[warn]  "
+                                                                           : "[info]  ";
+                *file << prefix << message << '\n';
+                file->flush();
+            });
+        }
+
+        return file;
+    }
+
     // --scene <file>     .json scene or a single .gltf/.glb (default: the last scene, then scenes/sponza.json)
     // --dump-frame       log the first frame's render graph and culling stats
     // --gpu-validation   D3D12 GPU-based validation (slow)
@@ -76,6 +105,9 @@ int main(int argc, char* argv[])
     // Crisp UI on high-DPI monitors: the editor scales its fonts per monitor instead of being stretched.
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
+    const std::shared_ptr<std::ofstream> logFile = StartLogFile();
+    atmos::log::Info("AtmosDX12 {}", ATMOS_VERSION);
+
     try
     {
         atmos::editor::EditorApp app(GetModuleHandleW(nullptr), ParseCommandLine(argc, argv));
@@ -83,7 +115,10 @@ int main(int argc, char* argv[])
     }
     catch (const std::exception& e)
     {
+        // Release builds have no console: show the error too (the log file has the details).
         atmos::log::Error("{}", e.what());
+        const std::wstring message = atmos::ToWide(e.what()) + L"\n\nSee Saved/Logs/AtmosDX12.log for details.";
+        MessageBoxW(nullptr, message.c_str(), L"AtmosDX12", MB_OK | MB_ICONERROR);
         return 1;
     }
 }
